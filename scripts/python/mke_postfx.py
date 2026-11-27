@@ -158,7 +158,6 @@ def _network(sub):
     sat.setInput(0, cc)
     _expr(sat, "satscale", _ch("saturation"))
     curve = sub.createNode("remap", "curve")
-    curve.setInput(0, sat)
     curve.parm("scopergba").set(7)
     curve.parm("method").set(2)  # extend: keep values above 1
     # link ramp keys to the HDA's curve (double quotes: # starts an hscript comment)
@@ -167,8 +166,9 @@ def _network(sub):
     _expr(curve, "ramp", _ch("curve"))
     for k in ("pos", "value", "interp"):  # links only cover instances created later
         _expr(curve, "ramp1" + k, _ch("curve1" + k))
-    curve_sw = _switch(sub, "curve", sat, curve, "enable_curve")
-    cur = _switch(sub, "grade", cur, curve_sw, "enable_grade")
+    cur = _switch(sub, "grade", cur, sat, "enable_grade")
+    curve.setInput(0, cur)
+    cur = _switch(sub, "curve", cur, curve, "enable_curve")
 
     # --- Vignette ----------------------------------------------------------
     vig = sub.createNode("vignette", "vignette")
@@ -245,20 +245,12 @@ def _rgb(name, label, default=(1, 1, 1), off=None, help=None):
     return p
 
 
-def _tab(label, toggle, toggle_label, parms):
-    folder = hou.FolderParmTemplate("tab_" + toggle, label,
-                                    folder_type=hou.folderType.Tabs)
-    folder.addParmTemplate(T(toggle, toggle_label, default_value=False))
-    folder.addParmTemplate(hou.SeparatorParmTemplate("sep_" + toggle))
-    for p in parms:
-        folder.addParmTemplate(p)
-    return folder
-
-
-def _section(name, label, toggle, toggle_label, parms):
-    """A collapsible sub-section with its own toggle (used inside tabs)."""
-    folder = hou.FolderParmTemplate(name, label, folder_type=hou.folderType.Simple)
-    folder.addParmTemplate(T(toggle, toggle_label, default_value=False))
+def _fx(label, toggle, parms, open_=False):
+    """Collapsible folder whose header carries the effect's on/off toggle."""
+    folder = hou.FolderParmTemplate(
+        "folder_" + toggle, label, folder_type=hou.folderType.Collapsible,
+        tags={"sidefx::header_toggle": toggle, "group_default": "1" if open_ else "0"})
+    folder.addParmTemplate(T(toggle, label, default_value=False))
     for p in parms:
         folder.addParmTemplate(p)
     return folder
@@ -273,33 +265,15 @@ def _interface():
                help="Dissolve between the original (0) and the result (1)."))
     g.append(hou.SeparatorParmTemplate("sep_top"))
 
-    g.append(_tab("Color", "enable_color", "Enable Exposure & White Balance", [
+    # one folder per effect, in processing order
+    g.append(_fx("Exposure & White Balance", "enable_color", [
         _f("exposure", "Exposure (stops)", 0, -5, 5, off="enable_color"),
         _f("temperature", "Temperature", 0, -1, 1, True, "Cool (-) to warm (+).", "enable_color"),
         _f("tint", "Tint", 0, -1, 1, True, "Green (-) to magenta (+).", "enable_color"),
         _rgb("filter", "Color Filter", off="enable_color"),
     ]))
 
-    g.append(_tab("Bloom", "enable_bloom", "Enable Bloom", [
-        _f("bloom_intensity", "Intensity", 1, 0, 5, off="enable_bloom"),
-        _f("bloom_threshold", "Threshold", 1, 0, 5, off="enable_bloom",
-           help="Only pixels brighter than this bloom."),
-        _f("bloom_radius", "Radius", 0.02, 0, 0.2, off="enable_bloom",
-           help="Size relative to the image."),
-        _f("bloom_saturation", "Saturation", 1, 0, 2, off="enable_bloom"),
-        _rgb("bloom_tint", "Tint", off="enable_bloom"),
-        _section("glow_section", "Glow (wide haze)", "enable_glow", "Enable Glow", [
-            _f("glow_intensity", "Intensity", 0.3, 0, 5, off="enable_glow"),
-            _f("glow_threshold", "Threshold", 0.5, 0, 5, off="enable_glow"),
-            _f("glow_radius", "Radius", 0.12, 0, 0.5, off="enable_glow"),
-            _f("glow_saturation", "Saturation", 1, 0, 2, off="enable_glow"),
-            _rgb("glow_tint", "Tint", off="enable_glow"),
-        ]),
-    ]))
-
-    tab = hou.FolderParmTemplate("tab_lens", "Lens", folder_type=hou.folderType.Tabs)
-    tab.addParmTemplate(_section("ca_section", "Chromatic Aberration", "enable_ca",
-                                 "Enable Chromatic Aberration", [
+    g.append(_fx("Chromatic Aberration", "enable_ca", [
         _f("ca_amount", "Amount", 0.5, 0, 5, off="enable_ca",
            help="Fringe size towards the edges, in % of the image."),
         _cond(T("ca_spectral", "Spectral (smooth rainbow)", default_value=True), "enable_ca"),
@@ -307,8 +281,27 @@ def _interface():
                                   min=3, max=32, min_is_strict=True), "enable_ca"),
         _cond(F("ca_center", "Center", 2, default_value=(0, 0), min=-1, max=1), "enable_ca"),
     ]))
-    tab.addParmTemplate(_section("streak_section", "Flare Streaks", "enable_streaks",
-                                 "Enable Streaks", [
+
+    g.append(_fx("Bloom", "enable_bloom", [
+        _f("bloom_intensity", "Intensity", 1, 0, 5, off="enable_bloom"),
+        _f("bloom_threshold", "Threshold", 1, 0, 5, off="enable_bloom",
+           help="Only pixels brighter than this bloom."),
+        _f("bloom_radius", "Radius", 0.02, 0, 0.2, off="enable_bloom",
+           help="Size relative to the image."),
+        _f("bloom_saturation", "Saturation", 1, 0, 2, off="enable_bloom"),
+        _rgb("bloom_tint", "Tint", off="enable_bloom"),
+    ]))
+
+    g.append(_fx("Glow", "enable_glow", [
+        _f("glow_intensity", "Intensity", 0.3, 0, 5, off="enable_glow"),
+        _f("glow_threshold", "Threshold", 0.5, 0, 5, off="enable_glow"),
+        _f("glow_radius", "Radius", 0.12, 0, 0.5, off="enable_glow",
+           help="Wide, soft haze. Size relative to the image."),
+        _f("glow_saturation", "Saturation", 1, 0, 2, off="enable_glow"),
+        _rgb("glow_tint", "Tint", off="enable_glow"),
+    ]))
+
+    g.append(_fx("Flare Streaks", "enable_streaks", [
         _f("streak_intensity", "Intensity", 0.3, 0, 5, off="enable_streaks"),
         _f("streak_threshold", "Threshold", 2, 0, 10, off="enable_streaks"),
         _cond(hou.IntParmTemplate("streak_count", "Streaks", 1, default_value=(6,), min=1,
@@ -320,28 +313,25 @@ def _interface():
         _cond(T("streak_aberration", "Rainbow Fringes", default_value=False), "enable_streaks"),
         _rgb("streak_tint", "Tint", off="enable_streaks"),
     ]))
-    tab.addParmTemplate(_section("ghost_section", "Flare Ghosts", "enable_ghosts",
-                                 "Enable Ghosts", [
+
+    g.append(_fx("Flare Ghosts", "enable_ghosts", [
         _f("ghost_intensity", "Intensity", 0.05, 0, 1, off="enable_ghosts"),
         _f("ghost_threshold", "Threshold", 3, 0, 20, off="enable_ghosts"),
         _f("ghost_spread", "Spread", 0, -0.5, 1, off="enable_ghosts"),
         _f("ghost_softness", "Softness", 0.05, 0, 0.2, off="enable_ghosts"),
         _rgb("ghost_tint", "Tint", (0.6, 0.8, 1.0), off="enable_ghosts"),
     ]))
-    g.append(tab)
 
     tm = hou.MenuParmTemplate("tm_operator", "Operator",
                               ("0", "1", "2", "3", "4", "5"),
                               ("Reinhard", "Ward", "ACES Filmic", "Hable Filmic",
                                "Hable Filmic Updated", "Unreal"), default_value=2)
-    g.append(_tab("Tone Map", "enable_tonemap", "Enable Tone Mapping", [
+    g.append(_fx("Tone Map", "enable_tonemap", [
         _cond(tm, "enable_tonemap"),
         _f("tm_exposure", "Exposure", 0, -5, 5, off="enable_tonemap"),
     ]))
 
-    curve = hou.RampParmTemplate("curve", "Curve", hou.rampParmType.Float,
-                                 default_value=2, default_basis=hou.rampBasis.MonotoneCubic)
-    g.append(_tab("Grade", "enable_grade", "Enable Grade", [
+    g.append(_fx("Grade", "enable_grade", [
         _f("contrast", "Contrast", 1, 0, 2, off="enable_grade"),
         _f("saturation", "Saturation", 1, 0, 2, off="enable_grade"),
         _f("lift_master", "Lift", 0, -0.2, 0.2, off="enable_grade"),
@@ -350,11 +340,14 @@ def _interface():
         _rgb("gamma", "Gamma Color", off="enable_grade"),
         _f("gain_master", "Gain", 1, 0, 3, off="enable_grade"),
         _rgb("gain", "Gain Color", off="enable_grade"),
-        _cond(T("enable_curve", "Enable Curve", default_value=False), "enable_grade"),
-        curve,
     ]))
 
-    g.append(_tab("Vignette", "enable_vignette", "Enable Vignette", [
+    g.append(_fx("Curve", "enable_curve", [
+        hou.RampParmTemplate("curve", "Curve", hou.rampParmType.Float,
+                             default_value=2, default_basis=hou.rampBasis.MonotoneCubic),
+    ]))
+
+    g.append(_fx("Vignette", "enable_vignette", [
         _f("vig_intensity", "Intensity", 0.4, 0, 1, off="enable_vignette"),
         _f("vig_radius", "Radius", 0.8, 0, 2, off="enable_vignette"),
         _f("vig_softness", "Softness", 0.5, 0, 1, off="enable_vignette"),
@@ -362,7 +355,7 @@ def _interface():
            help="1 = circle, below/above stretches it vertically/horizontally."),
     ]))
 
-    g.append(_tab("Grain", "enable_grain", "Enable Film Grain", [
+    g.append(_fx("Film Grain", "enable_grain", [
         _f("grain_amount", "Amount", 0.05, 0, 0.5, off="enable_grain"),
         _f("grain_size", "Size", 1, 0.5, 4, off="enable_grain", help="Grain size in pixels."),
         _f("grain_seed", "Seed", 0, 0, 100, off="enable_grain"),
@@ -418,10 +411,10 @@ HELP = """= MKE Post FX =
 
 \"\"\"Redshift/Octane-style post effects for Karma renders and EXRs.\"\"\"
 
-Order: Color (exposure, white balance) > Chromatic Aberration > Bloom > Glow >
+Order: Exposure & White Balance > Chromatic Aberration > Bloom > Glow >
 Flare Streaks > Flare Ghosts > Tone Map > Grade (lift/gamma/gain, contrast,
-saturation, curve) > Vignette > Grain. Every effect is off until its tab's
-toggle is on, so the node is a pass-through by default. Alpha is kept.
+saturation) > Curve > Vignette > Film Grain. Every effect is off until the
+toggle in its folder header is on, so the node is a pass-through by default. Alpha is kept.
 
 == Live in Karma ==
 MK Utils > Add Post FX to Karma Render Settings (select the Karma Render
