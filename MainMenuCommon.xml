@@ -47,6 +47,12 @@ mke_material.materialFromFolder()]]></scriptCode>
 mke_comp.compFromRender()]]></scriptCode>
             </scriptItem>
 
+            <scriptItem id="mke_postfx_karma">
+                <label>Add Post FX to Karma Render Settings</label>
+                <scriptCode><![CDATA[import mke_postfx
+mke_postfx.addToKarma()]]></scriptCode>
+            </scriptItem>
+
             <scriptItem id="mke_save_up">
                 <label>Save Up</label>
                 <scriptCode><![CDATA[import saveUp
