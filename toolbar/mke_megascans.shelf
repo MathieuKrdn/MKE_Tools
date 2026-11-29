@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<shelfDocument>
+  <tool name="mke_megascans_browser" label="MKE Megascans Browser" icon="LOP_componentoutput">
+    <helpText><![CDATA[Browse the Megascans library and build Karma-ready Component Builder assets (geo variants x LOD hi/mid/low, MaterialX).]]></helpText>
+    <toolMenuContext name="network">
+      <contextNetType>LOP</contextNetType>
+    </toolMenuContext>
+    <toolSubmenu>MKE</toolSubmenu>
+    <script scriptType="python"><![CDATA[import mke_megascans
+mke_megascans.show_browser()]]></script>
+  </tool>
+
+  <tool name="mke_megascans_folder" label="MKE Megascans from Folder" icon="LOP_componentoutput">
+    <helpText><![CDATA[Pick one downloaded Megascans asset folder and build its Component Builder network here.]]></helpText>
+    <toolMenuContext name="network">
+      <contextNetType>LOP</contextNetType>
+    </toolMenuContext>
+    <toolSubmenu>MKE</toolSubmenu>
+    <script scriptType="python"><![CDATA[import mke_megascans
+mke_megascans.build_from_folder(kwargs)]]></script>
+  </tool>
+</shelfDocument>

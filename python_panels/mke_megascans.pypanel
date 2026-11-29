@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pythonPanelDocument>
+  <!-- MKE_Tools: Megascans library browser as a dockable pane (New Pane Tab Type > Misc > MKE Megascans). -->
+  <interface name="mke_megascans" label="MKE Megascans" icon="LOP_componentoutput" showNetworkNavigationBar="false" help_url="">
+    <script><![CDATA[
+import mke_megascans
+
+
+def onCreateInterface():
+    return mke_megascans.MegascansBrowser()
+]]></script>
+    <includeInPaneTabMenu menu_position="0" create_separator="false"/>
+    <includeInToolbarMenu menu_position="301" create_separator="false"/>
+  </interface>
+</pythonPanelDocument>

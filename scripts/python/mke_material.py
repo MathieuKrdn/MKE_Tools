@@ -21,6 +21,7 @@ CHANNELS = {
     "displacement": (("displacement", "height", "disp", "bump"), "default", False),
     "opacity": (("opacity", "alpha", "mask"), "color3", False),
     "emission_color": (("emissive", "emission", "emit"), "color3", True),
+    "subsurface_color": (("translucency", "transmission", "sss"), "color3", True),  # leaves: thin-walled translucency
     "occlusion": (("ambientocclusion", "occlusion", "ao"), None, False),  # no slot in standard_surface: reported
 }
 
@@ -62,9 +63,11 @@ def material_library(parent=None):
     return stage.node("mke_materials") or stage.createNode("materiallibrary", "mke_materials")
 
 
-def build(folder, name=None, library=None):
-    """Create the material. Returns (builder node, {channel: path}, [unused files])."""
-    found, unused = classify(folder)
+def build(folder, name=None, library=None, found=None):
+    """Create the material. Returns (builder node, {channel: path}, [unused files]).
+
+    found: {channel: path} picked by the caller (skips the folder scan)."""
+    found, unused = (found, []) if found else classify(folder)
     if not found:
         raise ValueError("No texture recognized in this folder.")
     library = library or material_library()
@@ -98,6 +101,9 @@ def build(folder, name=None, library=None):
             surface.setNamedInput(channel, image, 0)
             if channel == "emission_color":
                 surface.parm("emission").set(1)
+            elif channel == "subsurface_color":
+                surface.parm("subsurface").set(0.5)
+                surface.parm("thin_walled").set(1)
     library.layoutChildren()
     return builder, found, unused
 
@@ -115,7 +121,8 @@ def materialFromFolder():
         hou.ui.displayMessage(str(error), severity=hou.severityType.Warning)
         return None
     labels = {"base_color": "Base color", "specular_roughness": "Roughness", "metalness": "Metalness", "normal": "Normal",
-              "displacement": "Displacement", "opacity": "Opacity", "emission_color": "Emission", "occlusion": "AO (not connected)"}
+              "displacement": "Displacement", "opacity": "Opacity", "emission_color": "Emission",
+              "subsurface_color": "Translucency", "occlusion": "AO (not connected)"}
     lines = [f"{labels[c]} : {os.path.basename(p)}" for c, p in found.items()]
     if unused:
         lines.append(f"\nNot used: {', '.join(unused[:8])}")
