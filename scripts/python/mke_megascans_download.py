@@ -119,7 +119,11 @@ def main():
     if not token.isascii():
         sys.exit("The token was cut by the browser console (it contains '...'). Copy it with copy(...) instead.")
 
-    acquired = json.loads(call(token, f"{API}/assets/acquired")[0])
+    try:
+        acquired = json.loads(call(token, f"{API}/assets/acquired")[0])
+    except urllib.error.HTTPError as error:
+        body = error.read().decode(errors="replace")[:400]
+        sys.exit(f"Quixel refused the asset list (HTTP {error.code}): {body}")
     ids = [a["assetID"] for a in acquired]
     skip = done_ids(args.root)
     todo = [i for i in ids if i not in skip]
