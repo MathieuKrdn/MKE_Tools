@@ -2,8 +2,8 @@
 
 Uses the legacy quixel.com API with YOUR session token (you paste it, it is never saved):
   quixel.com/megascans/purchased, logged in -> F12 > Application > Cookies > https://quixel.com > "auth"
-  -> the value is URL-encoded JSON, copy its "token" field (or run in the console:
-     JSON.parse(decodeURIComponent(document.cookie.split('auth=')[1].split(';')[0])).token )
+  -> the value is URL-encoded JSON, copy its "token" field (or run in the console, it lands in the clipboard:
+     copy(JSON.parse(decodeURIComponent(document.cookie.split('auth=')[1].split(';')[0])).token) )
 Tokens expire after ~24 h.
 
   python mke_megascans_download.py --probe 1      # dump metadata of 1 asset + download it (first test)
@@ -115,7 +115,9 @@ def main():
     parser.add_argument("--keep-free", type=float, default=200, help="GB to leave free on the disk")
     parser.add_argument("--probe", type=int, default=0, help="dump metadata of N assets to <root>/_probe and download them")
     args = parser.parse_args()
-    token = os.environ.get("MEGASCANS_TOKEN") or getpass.getpass("Quixel auth token (hidden): ").strip()
+    token = (os.environ.get("MEGASCANS_TOKEN") or getpass.getpass("Quixel auth token (hidden): ")).strip().strip("'\"")
+    if not token.isascii():
+        sys.exit("The token was cut by the browser console (it contains '...'). Copy it with copy(...) instead.")
 
     acquired = json.loads(call(token, f"{API}/assets/acquired")[0])
     ids = [a["assetID"] for a in acquired]
