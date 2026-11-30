@@ -210,7 +210,30 @@ def build(asset_dir, parent=None, write=False):
     _place(net)
     if write:
         out.parm("execute").pressButton()
+        add_to_catalog(asset_dir)
     return net
+
+
+def catalog_db():
+    """Houdini only lists assetCatalog.db files found on HOUDINI_PATH (read at startup): use the user pref dir one."""
+    return hou.text.expandString("$HOUDINI_USER_PREF_DIR/assetCatalog.db")
+
+
+def add_to_catalog(asset_dir):
+    """Add the written USD to the Layout Asset Catalog (once)."""
+    from husd import assetutils
+    info = scan(asset_dir)
+    if not info["usd"]:
+        raise ValueError(f"No USD written yet for {info['name']}")
+    db = catalog_db()
+    if os.path.isfile(db):
+        source = hou.AssetGalleryDataSource(db)
+        if any(source.filePath(i) == info["usd"] for i in source.itemIds()):
+            return db
+    assetutils.AssetGallery(db).addAsset(info["usd"], info["preview"] or "", info["name"])
+    if hou.isUIAvailable():
+        hou.ui.reloadSharedLayoutDataSource()
+    return db
 
 
 def reference(asset_dir, parent=None):
