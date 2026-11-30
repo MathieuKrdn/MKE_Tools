@@ -24,7 +24,8 @@ MAPS = {"albedo": "base_color", "basecolor": "base_color", "roughness": "specula
         "metalness": "metalness", "normal": "normal", "displacement": "displacement", "opacity": "opacity",
         "translucency": "subsurface_color"}
 UNITS = 0.01          # Megascans meshes are in centimetres
-DISP_SCALE = 0.02     # metres for a full 0..1 displacement swing, centred on 0.5
+DISP_SCALE = 0.02     # metres, fallback when the asset JSON gives no size
+DISP_FACTOR = 0.01    # default displacement scale = object size (semanticTags.maxSize, metres) x this
 DEFAULT_ROOTS = ("S:/Megascans", os.path.expanduser("~/Documents/Megascans Library/Downloaded"))
 
 
@@ -99,7 +100,32 @@ def scan(asset_dir):
     if preview is None:
         preview = next((m.get("base_color") for m in materials.values() if m.get("base_color")), None)
     return {"dir": asset_dir, "id": asset_id, "name": name, "type": kind, "geos": geos,
-            "materials": materials, "preview": preview, "usd": usd if os.path.isfile(usd) else None}
+            "materials": materials, "preview": preview, "usd": usd if os.path.isfile(usd) else None,
+            "size": _float((meta.get("semanticTags") or {}).get("maxSize"))}
+
+
+def _float(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def disp_factor():
+    import mke_project
+    return float(mke_project.get_pref("megascans_disp_factor") or DISP_FACTOR)
+
+
+def disp_scale(info, factor=None):
+    """Displacement scale in metres: object size x factor (pref megascans_disp_factor, default 1 %)."""
+    factor = disp_factor() if factor is None else factor
+    size = info["size"]
+    if not size and info["geos"]:  # plants: no size in the JSON, measure the first hires mesh
+        lods = sorted(info["geos"].items())[0][1]
+        geo = hou.Geometry()
+        geo.loadFromFile(lods[min(lods)])
+        size = max(geo.boundingBox().sizevec()) * UNITS
+    return round(size * factor, 6) if size else DISP_SCALE
 
 
 def _res_key(res):
@@ -136,7 +162,7 @@ def _geometry(parent, name, render_path, proxy_path, pos):
     return geo
 
 
-def _material(lib, name, channels):
+def _material(lib, name, channels, scale=DISP_SCALE):
     import mke_material
     builder, _, _ = mke_material.build(None, name=name, library=lib, found=channels)
     disp = builder.node("mtlxdisplacement")
@@ -147,13 +173,23 @@ def _material(lib, name, channels):
         centre.parm("in2").set(0.5)
         centre.setPosition(image.position() + hou.Vector2(2.2, 0))
         disp.setNamedInput("displacement", centre, 0)
-        disp.parm("scale").set(DISP_SCALE)
+        # exposed as a Material input: editable per asset in a shot (Edit Material Properties), 0 = off
+        knob = builder.createNode("parameter", "displacement_scale")
+        knob.parm("parmname").set("displacement_scale")
+        knob.parm("parmlabel").set("Displacement Scale")
+        knob.parm("parmtype").set("float")
+        knob.parm("floatdef").set(scale)
+        knob.setPosition(disp.position() + hou.Vector2(-2.2, 1.5))
+        disp.setNamedInput("scale", knob, 0)
     return builder
 
 
-def build(asset_dir, parent=None, write=False):
-    """Component Builder network for one asset. Returns the subnet LOP."""
+def build(asset_dir, parent=None, write=False, factor=None, catalog=True):
+    """Component Builder network for one asset. Returns the subnet LOP.
+
+    factor: displacement scale = object size x factor (None = pref, default 1 %)."""
     info = scan(asset_dir)
+    scale = disp_scale(info, factor)
     if not info["geos"]:
         raise ValueError(f"No mesh found in {asset_dir}")
     if not info["materials"]:
@@ -187,7 +223,7 @@ def build(asset_dir, parent=None, write=False):
     last = top
     for i, res in enumerate(resolutions):
         mat_name = f"{info['name']}_{res}"
-        _material(lib, mat_name, info["materials"][res])
+        _material(lib, mat_name, info["materials"][res], scale)
         cmat = net.createNode("componentmaterial", f"mtl_{res}")
         cmat.setInput(0, last)
         cmat.setInput(1, lib)
@@ -210,7 +246,8 @@ def build(asset_dir, parent=None, write=False):
     _place(net)
     if write:
         out.parm("execute").pressButton()
-        add_to_catalog(asset_dir)
+        if catalog:
+            add_to_catalog(asset_dir)
     return net
 
 
