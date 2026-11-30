@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <shelfDocument>
   <tool name="mke_megascans_browser" label="MKE Megascans Browser" icon="LOP_componentoutput">
-    <helpText><![CDATA[Browse the Megascans library and build Karma-ready Component Builder assets (geo variants x LOD hi/mid/low, MaterialX).]]></helpText>
+    <helpText><![CDATA[Browse the Megascans library and build Karma-ready Component Builder assets (geo variant per variation, LOD0 render / lowest LOD proxy, MaterialX).]]></helpText>
     <toolMenuContext name="network">
       <contextNetType>LOP</contextNetType>
     </toolMenuContext>

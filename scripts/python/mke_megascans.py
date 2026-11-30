@@ -2,8 +2,8 @@
 
 scan(asset_dir)   reads a downloaded 3d / 3dplant folder (no Houdini needed).
 build(asset_dir)  puts down a Component Builder network in a LOP subnet:
-                  one Component Geometry per plant variation x LOD (hi / mid / low) -> geo variants,
-                  lowest LOD as proxy, one MaterialX Karma material per texture resolution -> mtl variants,
+                  one Component Geometry per plant variation -> geo variants,
+                  highest LOD as render, lowest LOD as proxy, one MaterialX Karma material per texture resolution -> mtl variants,
                   Component Output writing <asset>/usd/<name>.usd (write=True presses Save to Disk).
 reference(asset_dir) loads an already written USD with a Reference LOP.
 show_browser()    opens the library browser (MegascansBrowser, also a pane tab: MKE Megascans).
@@ -102,17 +102,6 @@ def scan(asset_dir):
             "materials": materials, "preview": preview, "usd": usd if os.path.isfile(usd) else None}
 
 
-def pick_lods(lods):
-    """Sorted LOD numbers -> {'hi': n, 'mid': n, 'low': n} without duplicates."""
-    lods = sorted(lods)
-    picked = {"hi": lods[0]}
-    if len(lods) > 2:
-        picked["mid"] = lods[len(lods) // 2]
-    if len(lods) > 1:
-        picked["low"] = lods[-1]
-    return picked
-
-
 def _res_key(res):
     return int(res[:-1]) if res[:-1].isdigit() else 0
 
@@ -177,15 +166,10 @@ def build(asset_dir, parent=None, write=False):
             child.destroy()
     output = net.node("output0") or net.createNode("output", "output0")
 
-    # Geometry: one Component Geometry per variation x LOD
+    # Geometry: one Component Geometry per variation, highest LOD = render, lowest LOD = proxy
     geos = []
-    single = len(info["geos"]) == 1
     for v, (var, lods) in enumerate(sorted(info["geos"].items(), key=lambda kv: int(kv[0][3:]))):
-        picked = pick_lods(lods)
-        proxy = lods[max(lods)]
-        for l, (key, lod) in enumerate(picked.items()):
-            name = key if single else f"{var.lower()}_{key}"
-            geos.append(_geometry(net, name, lods[lod], proxy, hou.Vector2(v * 9 + l * 3, 0)))
+        geos.append(_geometry(net, var.lower(), lods[min(lods)], lods[max(lods)], hou.Vector2(v * 3, 0)))
     width = max(len(geos) * 3, 6)
     if len(geos) > 1:
         top = net.createNode("componentgeometryvariants", "geo_variants")
@@ -355,7 +339,7 @@ def _browser_class():
             self.write.setChecked(True)
             self.write.setToolTip("Save each component to <asset>/usd/<name>.usd after building it")
             self.import_btn = QtWidgets.QPushButton("Build Component")
-            self.import_btn.setToolTip("Component Builder network: geo variants x LOD hi/mid/low, MaterialX Karma")
+            self.import_btn.setToolTip("Component Builder network: one geo variant per variation (LOD0 render, lowest LOD proxy), MaterialX Karma")
             self.ref_btn = QtWidgets.QPushButton("Reference USD")
             self.ref_btn.setToolTip("Reference the USD already written for this asset")
             self.status = QtWidgets.QLabel()
@@ -468,8 +452,5 @@ def MegascansBrowser(parent=None):
 
 
 if __name__ == "__main__":  # self-check of the pure parts: python mke_megascans.py
-    assert pick_lods([0, 1, 2, 3, 4]) == {"hi": 0, "mid": 2, "low": 4}
-    assert pick_lods([0, 3]) == {"hi": 0, "low": 3}
-    assert pick_lods([2]) == {"hi": 2}
     assert _safe("3d rock-pack") == "_3d_rock_pack"
     print("ok")
