@@ -56,12 +56,17 @@ def submitPythonJob(self, hda, jobName, jobOutput="", jobPool="", jobSndPool="",
         writer.write("SecondaryPool={}\n".format(secondary_pool.strip('"')))
         writer.write("Group={}\n".format(group.strip('"')))
         writer.write("TaskTimeoutMinutes={}\n".format(jobTimeOut))
+        import mke_deadline
+        if mke_deadline.ocio_env():  # same colour config (ACEScg) on every worker
+            writer.write("EnvironmentKeyValue0={}\n".format(mke_deadline.ocio_env()))
         # picked frames: one per task, a chunk would render everything between its first and last frame
         writer.write("ChunkSize={}\n".format(1 if self.picked_frames else jobFramesPerTask))
         if suspended:
             writer.write("InitialStatus=Suspended\n")  # Use InitialStatus instead of SubmitSuspended
         if exr_save_path:
             writer.write("OutputFilename0={}\n".format(exr_save_path))  # Use OutputFilename0 instead of OutImage
+            if self.exr_preset.isChecked():
+                writer.write("OutputFilename1={}\n".format(data_output(exr_save_path)))
 
         #writer.write("RenderEngine={}\n".format(renderEngine))  # Add render engine to environment
 
@@ -103,6 +108,8 @@ def submitPythonJob(self, hda, jobName, jobOutput="", jobPool="", jobSndPool="",
     renderer = {"0": "BRAY_HdKarma", "cpu": "BRAY_HdKarma", "1": "BRAY_HdKarmaXPU", "xpu": "BRAY_HdKarmaXPU"}.get(
         str(renderEngine).lower(), "BRAY_HdKarma")
     output = self.exr_save_path.replace("####", "$F4")
+    if self.exr_preset.isChecked() and apply_exr_preset(self.scene_file):
+        output += "," + data_output(output)  # husk: one -o name per render product
     info = mke_project.find_project(os.path.dirname(hou.hipFile.path()))
     log_dir = os.path.join(info["root"], mke_deadline.LOG_DIR) if info else os.path.join(tempfile.gettempdir(), "mke_deadline_logs")
     log = os.path.join(log_dir, datetime.datetime.now().strftime("%Y%m%d_%H%M%S_") + f"{jobName}_{version}.log")
@@ -135,6 +142,70 @@ def submitPythonJob(self, hda, jobName, jobOutput="", jobPool="", jobSndPool="",
     QtWidgets.QMessageBox.information(None, "Submission Results", results.stdout)
     hda.setColor(hou.Color((0, 1, 0)))  # Set color to green on successful submission
     hda.parm("exportexr").set(exr_save_path)
+
+
+DWA_LEVEL = 45  # Nuke's default: visually lossless on beauty/light AOVs
+AOV_FORMAT = "driver:parameters:aov:husk:format"
+EXR_COMPRESSION = "driver:parameters:husk:OpenEXR:compression"
+
+
+def data_output(path):
+    """'.../v0001/name_v0001.$F4.exr' -> '.../v0001/_data/name_v0001_data.$F4.exr' ('_' folders are skipped by mke_comp)."""
+    folder, name = os.path.split(path)
+    stem, frame_ext = name.split(".", 1)
+    return os.path.join(folder, "_data", f"{stem}_data.{frame_ext}")
+
+
+def apply_exr_preset(usd_path):
+    """Split each render product of the exported USD in two EXRs:
+    beauty + light AOVs (lpe vars) as half float DWAA, data (P, depth, N, motion, Cryptomatte...: non-lpe vars)
+    as float32 ZIP, lossless. Cryptomatte keeps its float channels and manifest metadata (it moves whole to the data EXR).
+    Edits the USD in place. Returns True when a data product was added (husk then needs two outputs)."""
+    from pxr import Usd, Sdf
+    stage = Usd.Stage.Open(usd_path)
+    split = False
+    for settings in (p for p in stage.Traverse() if p.GetTypeName() == "RenderSettings"):
+        products = settings.GetRelationship("products").GetTargets()
+        if len(products) != 1:  # ponytail: only the single-product case (Karma Render Settings default) is split
+            logger.warning("EXR preset skipped on %s: %d render products", settings.GetPath(), len(products))
+            continue
+        beauty = stage.GetPrimAtPath(products[0])
+        vars_rel = beauty.GetRelationship("orderedVars")
+        light, data = [], []
+        for path in vars_rel.GetTargets():
+            var = stage.GetPrimAtPath(path)
+            (light if var.GetAttribute("sourceType").Get() == "lpe" else data).append(var)
+        for vars_, to in ((light, _half), (data, _float)):
+            for var in vars_:
+                attr = var.GetAttribute(AOV_FORMAT)
+                if attr and attr.Get():
+                    attr.Set(to(attr.Get()))
+        beauty.CreateAttribute(EXR_COMPRESSION, Sdf.ValueTypeNames.String).Set("dwaa" if light else "zip")
+        beauty.CreateAttribute("driver:parameters:husk:OpenEXR:dwa_compression", Sdf.ValueTypeNames.Int).Set(DWA_LEVEL)
+        if not (light and data):
+            continue
+        data_prim = stage.DefinePrim(beauty.GetPath().AppendElementString(beauty.GetName() + "_data"), "RenderProduct")
+        for attr in beauty.GetAttributes():
+            if attr.HasAuthoredValue():
+                data_prim.CreateAttribute(attr.GetName(), attr.GetTypeName()).Set(attr.Get())
+        data_prim.GetAttribute(EXR_COMPRESSION).Set("zip")
+        name = beauty.GetAttribute("productName")
+        if name and name.Get():  # local husk renders without -o
+            data_prim.GetAttribute("productName").Set(data_output(name.Get()))
+        data_prim.CreateRelationship("orderedVars").SetTargets([v.GetPath() for v in data])
+        vars_rel.SetTargets([v.GetPath() for v in light])
+        settings.GetRelationship("products").SetTargets([beauty.GetPath(), data_prim.GetPath()])
+        split = True
+    stage.GetRootLayer().Save()
+    return split
+
+
+def _half(fmt):   # husk formats: float/float3/color3f... -> half/half3/color3h
+    return fmt.replace("float", "half") if fmt.startswith("float") else fmt[:-1] + "h" if fmt.startswith("color") else fmt
+
+
+def _float(fmt):
+    return fmt.replace("half", "float") if fmt.startswith("half") else fmt[:-1] + "f" if fmt.startswith("color") else fmt
 
 
 KARMA_GROUPS = {"0": "karma_cpu", "cpu": "karma_cpu", "1": "karma_xpu", "xpu": "karma_xpu"}
@@ -344,6 +415,15 @@ class DeadlineSubmitUI(QtWidgets.QDialog):
         frame_list_label = QtWidgets.QLabel("Only Frames:")
         frame_list_label.setStyleSheet("font-weight: bold;")
         form.addRow(frame_list_label, self.frame_list)
+
+        self.exr_preset = QtWidgets.QCheckBox()
+        self.exr_preset.setChecked(True)
+        self.exr_preset.setToolTip("Beauty + light AOVs: half float, DWAA (lossy, small).\n"
+                                   "Data AOVs (P, depth, N, motion vectors, Cryptomatte): float32, ZIP (lossless),\n"
+                                   "written to a second EXR in the _data folder.")
+        exr_label = QtWidgets.QLabel("EXR Compression Preset:")
+        exr_label.setStyleSheet("font-weight: bold;")
+        form.addRow(exr_label, self.exr_preset)
 
         layout.addWidget(form_widget)
 

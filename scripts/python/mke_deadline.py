@@ -22,6 +22,11 @@ LOG_DIR = "PIPELINE/deadline_logs"
 COOK_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mke_deadline_cook.py").replace("\\", "/")
 DONE = ("Completed", "Failed")
 NIGHT_DEFAULT = "20:00"
+CHUNK_SIZE = 10  # frames per task when a cache is split across workers (each task reloads the scene)
+WORKSTATION = "MK_WORKSTATION"
+SHARED_DRIVES = ("D:", "W:", "S:", "M:")  # drives the second worker can read
+NODE_HOUDINI = "22.0.429"
+NODE_HDA_LIBRARIES = ("houdini22.0/otls", "Houdini 22.0.429", "SideFXLabs22.0")
 
 
 # ---------------------------------------------------------------- deadlinecommand
@@ -67,11 +72,18 @@ def is_filecache(node):
     return node.type().nameComponents()[2] == "filecache"
 
 
+def is_top(node):
+    """A TOP network, or a node driving one (ML Train Gaussian Splats): cooked whole, on the GPU workstation."""
+    return node.parm("targettopnetwork") is not None or node.childTypeCategory() == hou.topNodeTypeCategory()
+
+
 def can_submit(node):
-    return node is not None and (is_filecache(node) or node.type().category() == hou.ropNodeTypeCategory())
+    return node is not None and (is_filecache(node) or is_top(node) or node.type().category() == hou.ropNodeTypeCategory())
 
 
 def frame_range(node):
+    if is_top(node):  # one task: the TOP network handles its own work items
+        return int(hou.frame()), int(hou.frame())
     if node.parm("trange") is not None and node.evalParm("trange") == 0:
         return int(hou.frame()), int(hou.frame())
     if node.parm("f1") is not None:
@@ -82,12 +94,55 @@ def frame_range(node):
 
 def output_dir(node):
     """Folder the job writes to (used to measure progress by counting written frames)."""
+    if node.parm("filemethod") is not None and node.evalParm("filemethod") == 1:  # File Cache in explicit file mode
+        return os.path.dirname(node.parm("file").evalAsString()).replace("\\", "/")
     for name in ("cachedir", "sopoutput", "lopoutput", "vm_picture", "picture"):
         parm = node.parm(name)
         if parm is not None:
             value = parm.evalAsString()
             return (value if name == "cachedir" else os.path.dirname(value)).replace("\\", "/")
     return ""
+
+
+def _upstream(node):
+    """`node` and everything it pulls from (wires and node references), stopping at caches that read from disk."""
+    seen, stack = {}, [node]
+    while stack:
+        current = stack.pop()
+        if current.path() in seen:
+            continue
+        seen[current.path()] = current
+        if current is not node and current.parm("loadfromdisk") is not None and current.evalParm("loadfromdisk"):
+            continue
+        stack.extend(n for n in list(current.inputs()) + list(current.references()) if n is not None)
+    return list(seen.values())
+
+
+def is_simulation(node):
+    """True if cooking `node` runs a solver: its frames depend on each other, so they cannot be split."""
+    dop = hou.dopNodeTypeCategory()
+    for current in _upstream(node):
+        if current.type().category() == dop or current.childTypeCategory() == dop:
+            return True
+        if current.isNetwork() and any(c.type().category() == dop for c in current.allSubChildren()):
+            return True
+    return False
+
+
+def runs_on_node(node, hip):
+    """The second worker only has this Houdini build, the shared drives, and no MKE_Tools HDAs."""
+    paths = [hip, output_dir(node)]
+    if any(p[:2].upper() not in SHARED_DRIVES for p in paths):
+        return False
+    if hou.applicationVersionString() != NODE_HOUDINI:
+        return False
+    for current in _upstream(node):
+        definition = current.type().definition()
+        library = definition.libraryFilePath().replace("\\", "/") if definition else ""
+        if library and library != "Embedded" and not library.startswith(hou.getenv("HFS")) \
+                and not any(ok in library for ok in NODE_HDA_LIBRARIES):
+            return False
+    return True
 
 
 def display_name(node):
@@ -144,20 +199,41 @@ def upstream_jobs(info, node, hip):
             if e["node"] in ancestors and e["hip"] == hip and live.get(e["id"], {}).get("Status") not in DONE + (None,)]
 
 
-def submit(node, tonight=False, priority=50, pool=None, dependencies=None, info=None):
+def _long_path(path):
+    """$HFS can be an 8.3 path (C:/PROGRA~1/...): short names are per machine, the worker needs the real one."""
+    if sys.platform != "win32":
+        return path
+    import ctypes
+    buffer = ctypes.create_unicode_buffer(1024)
+    return buffer.value if ctypes.windll.kernel32.GetLongPathNameW(path, buffer, 1024) else path
+
+
+def ocio_env():
+    """Job environment line giving the worker this session's OCIO config (ACEScg rendering space), or ''."""
+    ocio = os.environ.get("OCIO")
+    return f"OCIO={_long_path(ocio)}".replace("\\", "/") if ocio else ""
+
+
+def submit(node, tonight=False, priority=100, pool=None, dependencies=None, info=None):
     """Send `node` to Deadline. The scene must be saved: the job renders the .hip as it is on disk."""
     hip = hou.hipFile.path()
     info = info or project_for_scene()
     start, end = frame_range(node)
     when = night_start() if tonight else None
     deps = dependencies if dependencies is not None else (upstream_jobs(info, node, hip) if info else [])
+    portable = not is_top(node) and runs_on_node(node, hip)
+    split = portable and not is_simulation(node)
+    # both workers serve pool "houdini" first; a "none" job waits behind every houdini job (Karma renders)
     pool = pool or ("houdini" if "houdini" in pools() else "none")
     project = info["name"] if info else "NO_PROJECT"
     name = display_name(node)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    log_root = os.path.join(info["root"], LOG_DIR) if info else os.path.join(tempfile.gettempdir(), "mke_deadline_logs")
+    log_root = os.path.join(info["root"], LOG_DIR) if info else os.path.join(os.path.dirname(hip), "deadline_logs")
     log = os.path.join(log_root, f"{stamp}_{node.name()}.log").replace("\\", "/")
-    hython = os.path.join(hou.getenv("HFS"), "bin", "hython.exe" if sys.platform == "win32" else "hython").replace("\\", "/")
+    # the worker has no MKE_Tools: the cook script travels next to the scene, on a drive it can read
+    cook_script = f"{os.path.dirname(hip)}/.mke_deadline_cook.py"
+    shutil.copyfile(COOK_SCRIPT, cook_script)
+    hython = os.path.join(_long_path(hou.getenv("HFS")), "bin", "hython.exe" if sys.platform == "win32" else "hython").replace("\\", "/")
 
     job = {
         "Plugin": "CommandLine",
@@ -165,10 +241,15 @@ def submit(node, tonight=False, priority=50, pool=None, dependencies=None, info=
         "BatchName": f"{project}  {datetime.date.today():%d/%m}",
         "Comment": f"{os.path.basename(hip)}  {node.path()}",
         "Pool": pool, "Priority": priority,
-        "Frames": f"{start}-{end}", "ChunkSize": end - start + 1,  # one task: simulations must cook in order
+        "Frames": f"{start}-{end}",
+        "ChunkSize": CHUNK_SIZE if split else end - start + 1,  # one task: simulations must cook in order
         "ExtraInfo0": node.path(), "ExtraInfo1": hip, "ExtraInfo2": info["root"] if info else "",
         "OutputDirectory0": output_dir(node),
     }
+    if ocio_env():
+        job["EnvironmentKeyValue0"] = ocio_env()
+    if not portable:
+        job["Whitelist"] = WORKSTATION
     if deps:
         job["JobDependencies"] = ",".join(deps)
     if when:
@@ -176,7 +257,7 @@ def submit(node, tonight=False, priority=50, pool=None, dependencies=None, info=
         job["ScheduledStartDateTime"] = when.strftime("%d/%m/%Y %H:%M")
     plugin = {
         "Executable": hython,
-        "Arguments": f'"{COOK_SCRIPT}" "{hip}" "{node.path()}" <STARTFRAME> <ENDFRAME> "{log}"',
+        "Arguments": f'"{cook_script}" "{hip}" "{node.path()}" <STARTFRAME> <ENDFRAME> "{log}"' + (" split" if split else ""),
         "StartupDirectory": os.path.dirname(hip),
         "Shell": "default", "ShellExecute": "False",
     }
@@ -197,6 +278,12 @@ def submit(node, tonight=False, priority=50, pool=None, dependencies=None, info=
              "scheduled": when.isoformat(timespec="minutes") if when else None, "deps": deps}
     if info:
         write_queue(info, read_queue(info) + [entry])
+    if split:  # no single task sees the whole cache: fingerprint it now, from the saved scene the job will cook
+        try:
+            import mke_cachestate
+            mke_cachestate.record(node)
+        except Exception as error:
+            print(f"cache fingerprint not saved: {error}")
     return entry
 
 

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pythonPanelDocument>
+  <!-- MKE_Tools: HDRI browser as a dockable pane (New Pane Tab Type > Misc > MKE HDRI). -->
+  <interface name="mke_hdri" label="MKE HDRI" icon="LOP_domelight" showNetworkNavigationBar="false" help_url="">
+    <script><![CDATA[
+import mke_hdri
+
+
+def onCreateInterface():
+    return mke_hdri.HdriBrowser()
+]]></script>
+    <includeInPaneTabMenu menu_position="0" create_separator="false"/>
+    <includeInToolbarMenu menu_position="302" create_separator="false"/>
+  </interface>
+</pythonPanelDocument>
