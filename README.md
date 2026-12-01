@@ -1,167 +1,113 @@
 # MKE Tools
 
-A comprehensive Houdini package providing utility tools and HDAs for VFX pipeline management and workflow optimization.
+Houdini pipeline package for freelance VFX work: projects and scene versions, autosave, dailies,
+Discord notifications, Deadline night queue and Karma farm renders, HDRI library.
 
-## Table of Contents
-- [Overview](#overview)
-- [Installation](#installation)
-- [Tools](#tools)
-  - [Python Scripts](#python-scripts)
-  - [HDAs (Houdini Digital Assets)](#hdas-houdini-digital-assets)
-  - [Shelf Tools](#shelf-tools)
-- [Usage](#usage)
-- [Project Structure](#project-structure)
-- [Requirements](#requirements)
-- [Contributing](#contributing)
+Requires **Houdini 22.0.429** (also loads in 21.0.596), **Indie** license. Never open or save the MKE HDAs
+from an Apprentice/Education session: files saved there can't come back to Indie.
 
-## Overview
+## Install
 
-MKE Tools is a production-ready package designed to streamline VFX workflows in SideFX Houdini. It includes project setup automation, texture conversion utilities, version control helpers, and specialized LOP (Lighting/USD) nodes for modern USD-based pipelines.
-
-## Installation
-
-1. **Download/Clone** the MKE_Tools package to your Houdini packages directory:
+1. Clone into `Documents/houdini22.0/packages/MKE_Tools` (branch `h22-qt6`).
+2. Put the package file **next to** the folder, as `packages/MKE_Tools.json`:
+   ```json
+   {
+     "load_package_once": true,
+     "name": "MKE_Tools",
+     "env": [
+       {"MKETOOLS_DIR": "$HOUDINI_PACKAGE_PATH/MKE_Tools",
+        "HOUDINI_TOOLBAR_PATH": "$HOUDINI_TOOLBAR_PATH;$MKETOOLS_DIR/toolbar",
+        "HOUDINI_PATH": "$HOUDINI_PATH;$MKETOOLS_DIR;&"},
+       {"PYTHONPATH": "$HOUDINI_PATH;$MKETOOLS_DIR/scripts;&"}
+     ],
+     "path": "$MKETOOLS_DIR"
+   }
    ```
-   $HOUDINI_USER_PREF_DIR/packages/MKE_Tools
-   ```
+3. Restart Houdini. Everything is in the **MK Utils** main menu.
 
-2. **Package Configuration**: The package automatically configures the following environment variables:
-   - `MKETOOLS_DIR`: Points to the package directory
-   - `HOUDINI_TOOLBAR_PATH`: Adds the toolbar directory
-   - `HOUDINI_PATH`: Adds config/icons directory
-   - `PYTHONPATH`: Adds scripts directory
-
-3. **Restart Houdini** to load the tools.
+Optional environment variables: `MKE_DISCORD_WEBHOOK` (overrides the webhook stored in the prefs),
+`MKE_SERVER_PATH` (warns when a project is not on the server), `DEADLINE_PATH` (if `deadlinecommand` is not on PATH).
 
 ## Tools
 
-### Python Scripts
+### Projects dashboard
+*MK Utils > Projects*. Opens at startup; can be docked as a pane (*New Pane Tab Type > Misc > MKE Projects*).
+- **New project**: creates the folder tree from `config/project_presets.json` (types ASSET, CHARACTER,
+  ENVIRONMENT, FX, RND), a starter scene and `PIPELINE/project.json`. An existing folder can be adopted instead.
+- **Shot / asset**: adds shots (with frame range) and assets, with their folders.
+- Tabs: **Versions** (scene versions with comments, thumbnails and lineage), **Media** (dailies, renders),
+  **Notes** (notes and status per shot), **Time** (time spent per project and shot, idle time ignored),
+  **Disk** (cache usage), **Queue** (the project's Deadline jobs).
+- Opening a scene sets `$JOB` / `$CACHE` from its project and switches Houdini to **Manual** update mode.
 
-#### 🏗️ Project Setup (`projectSetup.py`)
-**Purpose**: Automated project structure creation with industry-standard folder hierarchy.
+### Save Up
+*MK Utils > Save Up*. Saves the next version (`name_v012.hip` → `name_v013.hip`) with an optional comment,
+shown in the Versions tab.
 
-**Features**:
-- Interactive GUI for project configuration
-- Customizable folder structure with presets for:
-  - ASSET, CHARACTER, ENVIRONMENT, FX, RND projects
-- Automatic environment variable setup (`$JOB`, `$HIP`, `$CACHE`)
-- Initial .hip file creation with version naming
-- Configurable cache directory location
+### Autosave
+Every 15 minutes, if the scene has unsaved changes, a copy is written to `<scene folder>/autosave/<name>_autosave.hip`
+(one file per version, overwritten each time). The open scene keeps its name and unsaved state.
+Opening an autosave points the session at the next free version, so Ctrl+S never overwrites a real version.
+Toggle: *Autosave every 15 min* checkbox in the dashboard.
 
-**Typical Folder Structure Created**:
-```
-ProjectName/
-├── 3D/
-│   ├── CACHES/
-│   └── SCENES/
-├── USD/
-├── PIPELINE/
-├── REFERENCES/
-├── _DAILIES/
-├── IN/
-│   ├── ASSETS/
-│   ├── PROPS/
-│   ├── CHARACTERS/
-│   ├── ENVIRONMENT/
-│   ├── CAMERAS/
-│   └── TEXTURES/
-└── OUT/
-    └── [PROJECT_TYPE]/
-```
+### Daily flipbook
+*MK Utils > Daily Flipbook*. Viewport flipbook encoded to mp4 in the project's `_DAILIES` folder, named
+`YYMMDD_PROJECT_CONTEXT_description_v012_MK.mp4`. Posted to Discord when notifications are on.
 
-#### 💾 Save Up (`saveUp.py`)
-**Purpose**: Intelligent version increment for Houdini scene files.
+### Discord notifications
+*MK Utils > Discord Notifications...*: paste your webhook URL (stored in your Houdini prefs, never in a scene or
+in this package) and optionally your Discord user ID for @mentions. Then:
+- *MK Utils > Discord: enable on the scene's File Caches*: a message when a cache starts and when it finishes
+  (size, duration). New File Cache nodes are hooked automatically.
+- Dailies are posted with the video attached (up to Discord's 10 MB limit).
+- Farm side: copy `deadline/events/MKEDiscord` into the Deadline repository's `events/` folder and enable it
+  (job failed, render finished, morning recap).
 
-**Features**:
-- Automatic version number detection (e.g., `_v0001`, `_v0002`)
-- Increments version and saves new file
-- Handles unsaved scenes gracefully
-- Maintains file naming conventions
+### Deadline queue (caches and ROPs)
+Right-click a File Cache or a ROP: **Deadline: cache tonight** or **Deadline: cache now**.
+- Save the scene first: the job cooks the `.hip` as it is on disk.
+- Jobs run this Houdini's own hython (Deadline CommandLine plugin), whatever Houdini versions Deadline knows.
+- Jobs are chained by node connections: a cache waits for the upstream caches still in the queue.
+- Caches with no simulation upstream are split into 10-frame chunks over the workers; simulations run as one task.
+- "Tonight" jobs start at 20:00 (pref `night_start`). Follow them in the dashboard **Queue** tab.
+- *MK Utils > Check Scene* runs the pre-submit checks on its own.
 
-#### 🎨 RAT Converter (`ratConverter.py`)
-**Purpose**: Batch conversion of texture files to Houdini's RAT format for optimized rendering.
+### MKE Submitter (Karma renders on Deadline)
+LOP node **MKE Submitter**: exports the USD, then sends a husk render job (Karma CPU or XPU) to Deadline.
+Pool and group are picked from the render delegate when left empty.
+- **EXR Compression Preset** (checkbox, on by default) splits each frame into two EXRs:
+  - beauty, light AOVs and albedo: half float, DWAA (small, lossy, fine for comp);
+  - data AOVs (P, depth, N, motion vectors, Cryptomatte): float32 ZIP, lossless, in
+    `<version>/_data/<name>_data.####.exr`.
 
-**Features**:
-- Multi-threaded processing for fast conversion
-- Recursive subdirectory scanning
-- Progress tracking and cancellation support
-- Automatic thread count optimization
-- Support for common texture formats
+  Untick it to get a single EXR with Karma's default settings.
 
-#### 🔗 Houdini VSCode Integration (`houdiniVSC.py`)
-**Purpose**: Generates VSCode configuration for Houdini Python development.
+### HDRI Browser
+*MK Utils > HDRI Browser...* (or the *MKE HDRI* pane). Browses `S:/HDRI` (roots are editable) with thumbnails and
+search, plus the Poly Haven catalog (CC0, files downloaded on demand). **Create Dome Light** sets the HDRI on the
+selected Dome Light, or creates one in the current LOP network.
 
-**Features**:
-- Exports Python interpreter path
-- Configures Python analysis paths
-- Enables proper IntelliSense for Houdini modules
-- JSON output for direct VSCode settings integration
+### File Cache Manager (separate package)
+`packages/FicheCacheManager` with its own `FicheCacheManager.json`. Pane *File Cache Manager*: every File Cache of
+the scene with its versions, sizes and paths. Open in Explorer, dive to node, read from disk / cook live,
+**Check to recache** (partial, empty or outdated caches), recache here or on Deadline (now / tonight), delete versions.
 
-### HDAs (Houdini Digital Assets)
+### Other tools
+Megascans Browser (Megascans → Component Builder USD), Material from Texture Folder (Karma MaterialX),
+Copernicus Comp from Render (AOV comp, replaces After Effects), Add Post FX to Karma Render Settings,
+RAT converter, Lineup, USD dependency checker, end-of-job archive (`mke_archive`).
 
-All HDAs are LOP (Lighting/USD) nodes designed for modern USD workflows:
-
-#### 📦 MKE Import (`lop_MKE.dev.mke_import.1.0.hdalc`)
-- Specialized USD import node with enhanced pipeline integration
-- Supports development workflow features
-
-#### 💾 MKE File Cache (`lop_MKE.mke_filecache.1.0.hdalc`)
-- Enhanced USD file caching with pipeline-aware features
-- Optimized for production file management
-
-#### 🎭 MKE Preference Assign (`lop_MKE.mke_pref_assign.1.0.hdalc`)
-- USD preference and metadata assignment
-- Streamlined attribute management
-
-#### 🎬 MKE Render Layer (`lop_MKE.mke_render_layer.1.0.hdalc`)
-- Advanced render layer management for USD
-- Multi-layer rendering workflow support
-
-#### 🚀 MKE Submitter (`lop_MKE.mke_submitter.1.1.hdalc`)
-- Render farm submission integration
-- Batch processing and queue management
-
-### Environment Variables
-
-The package sets up the following variables:
-- `$CACHE`: Cache files directory
-- `$MKETOOLS_DIR`: Package installation directory
-
-## Project Structure
+## Layout
 
 ```
-MKE_Tools/
-├── MKE_Tools.json          # Package configuration
-├── README.md               # This file
-├── config/
-│   └── icons/             # UI icons and logos
-├── otls/                  # Houdini Digital Assets (HDAs)
-├── scripts/
-│   └── python/            # Python utilities
-│       └── ui/            # UI components
-└── toolbar/
-    └── mke_utils.shelf    # Houdini shelf definition
+MainMenuCommon.xml / OPmenu.xml   MK Utils menu / right-click Deadline entries
+scripts/python/                   all the code (mke_project.py = core, projectSetup.py = dashboard)
+scripts/456.py, python3.1xlibs/   scene-load and startup hooks
+python_panels/                    dockable panes
+otls/                             HDAs
+deadline/events/MKEDiscord/       Deadline event plugin
+config/project_presets.json       project folder templates
 ```
 
-## Requirements
-
-- **Houdini 20.0+** (tested on Houdini 20.0 & 20.5)
-- **Python 3.7+** (included with Houdini)
-- **PySide2** (included with Houdini)
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make changes and test thoroughly
-4. Submit a pull request
-
-## License
-
-This project is part of the MKE Tools pipeline package.
-
-## Support
-
-For issues, feature requests, or questions:
-- Create an issue in the repository
-- Contact me
+Project data lives in each project's `PIPELINE/` folder (project.json, queue.json, time_log.json, notes.json),
+so it travels with the project. Personal settings are in `mke_projects_prefs.json` in the Houdini prefs folder.
