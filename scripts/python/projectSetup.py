@@ -1684,6 +1684,7 @@ class CreateProjectDialog(QtWidgets.QDialog):
         self.folder_tree.setHeaderHidden(True)
         self.folder_tree.itemPressed.connect(self._remember_check)
         self.folder_tree.itemClicked.connect(self._toggle_row)
+        self.folder_tree.itemChanged.connect(self._on_folder_checked)
         self.folder_input = QtWidgets.QLineEdit()
         self.folder_input.setPlaceholderText("Add a folder, e.g. IN/AUDIO")
         self.folder_input.returnPressed.connect(self._add_folder)
@@ -1840,42 +1841,60 @@ class CreateProjectDialog(QtWidgets.QDialog):
             item.setCheckState(0, QtCore.Qt.Unchecked if item.checkState(0) == QtCore.Qt.Checked
                                else QtCore.Qt.Checked)
 
+    def _on_folder_checked(self, item, column):
+        """Each folder is checked on its own (a parent can be created empty). Checking a folder checks its
+        parents (they exist anyway), unchecking it unchecks what is inside."""
+        if item.checkState(0) == QtCore.Qt.Checked:
+            if item.parent() and item.parent().checkState(0) != QtCore.Qt.Checked:
+                item.parent().setCheckState(0, QtCore.Qt.Checked)  # recurses up through itemChanged
+        else:
+            for i in range(item.childCount()):
+                item.child(i).setCheckState(0, QtCore.Qt.Unchecked)  # recurses down
+
     def _refresh_folders(self, *_):
         unchecked = set(self._folders(QtCore.Qt.Unchecked))
+        self.folder_tree.blockSignals(True)
         self.folder_tree.clear()
         cache = self.cache_input.text().strip().replace("\\", "/").strip("/")
         folders = mke_project.preset_folders(self.presets, self.project_type() or "OTHER", cache)
         for folder in folders + self.custom_folders:
             if not folder or os.path.isabs(folder):
                 continue  # an absolute cache is created on its own
-            parent = self.folder_tree.invisibleRootItem()
+            parent, path = self.folder_tree.invisibleRootItem(), ""
             for part in folder.split("/"):
+                path = f"{path}/{part}" if path else part
                 match = [parent.child(i) for i in range(parent.childCount()) if parent.child(i).text(0) == part]
                 if match:
                     parent = match[0]
                     continue
                 item = QtWidgets.QTreeWidgetItem(parent, [part])
-                item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable | QtCore.Qt.ItemIsAutoTristate)
-                item.setCheckState(0, QtCore.Qt.Checked)
+                item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
+                item.setCheckState(0, QtCore.Qt.Unchecked if path in unchecked else QtCore.Qt.Checked)
                 parent = item
-            if folder in unchecked:
-                parent.setCheckState(0, QtCore.Qt.Unchecked)
+        self.folder_tree.blockSignals(False)
         self.folder_tree.expandAll()
 
     def _folders(self, state=QtCore.Qt.Checked):
-        """Leaf folder paths with the given check state."""
+        """Folder paths (parents included) with the given check state."""
         result = []
 
         def walk(item, path):
             for i in range(item.childCount()):
                 child = item.child(i)
                 child_path = f"{path}/{child.text(0)}" if path else child.text(0)
-                if child.childCount():
-                    walk(child, child_path)
-                elif child.checkState(0) == state:
+                if child.checkState(0) == state:
                     result.append(child_path)
+                walk(child, child_path)
         walk(self.folder_tree.invisibleRootItem(), "")
         return result
+
+    def _find_folder(self, folder):
+        item = self.folder_tree.invisibleRootItem()
+        for part in folder.split("/"):
+            item = next((item.child(i) for i in range(item.childCount()) if item.child(i).text(0) == part), None)
+            if item is None:
+                return None
+        return item
 
     def _add_folder(self):
         folder = "/".join(mke_project.sanitize_name(p) for p in self.folder_input.text().replace("\\", "/").split("/"))
@@ -1883,6 +1902,12 @@ class CreateProjectDialog(QtWidgets.QDialog):
         if folder and folder not in self.custom_folders:
             self.custom_folders.append(folder)
             self._refresh_folders()
+        item = self._find_folder(folder) if folder else None
+        if item:  # an added folder is wanted: check it and its parents
+            if item.checkState(0) == QtCore.Qt.Checked:
+                self._on_folder_checked(item, 0)
+            else:
+                item.setCheckState(0, QtCore.Qt.Checked)
         self.folder_input.clear()
 
     def _root(self):
