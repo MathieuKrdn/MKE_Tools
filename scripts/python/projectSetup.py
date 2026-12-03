@@ -1655,8 +1655,9 @@ class CreateProjectDialog(QtWidgets.QDialog):
         self.other_input.setPlaceholderText("Type name, e.g. CFX")
         self.other_input.setVisible(False)
 
-        recent = mke_project.recent_projects()
-        default_parent = os.path.dirname(recent[0]) if recent else os.path.expanduser("~")
+        default_parent = self.presets.get("location", "")
+        if not os.path.isdir(default_parent):
+            default_parent = os.path.expanduser("~")
         self.parent_input = QtWidgets.QLineEdit(default_parent)
         self.parent_input.setToolTip("Folder where the project folder is created")
 
