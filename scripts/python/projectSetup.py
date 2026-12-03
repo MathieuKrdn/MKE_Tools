@@ -1612,26 +1612,35 @@ class ArchiveDialog(QtWidgets.QDialog):
 
 # ==================================================================== new project
 
+FPS_CHOICES = ("23.976", "24", "25", "29.97", "30", "48", "50", "59.94", "60")
+# Set on the button itself: Houdini's own stylesheet wins over a dialog-level #primary rule
+PRIMARY_STYLE = """
+QPushButton { background: #3d6ea8; color: white; border: 1px solid #5b8cc8; border-radius: 3px;
+              padding: 8px 24px; font-weight: bold; }
+QPushButton:hover { background: #4a7dba; }
+QPushButton:disabled { background: #3a3a3a; color: #777; border-color: #444; }
+"""
+
+
 class CreateProjectDialog(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("New project")
         self.setStyleSheet(STYLE)
-        self.resize(580, 820)
+        self.resize(900, 540)
         self.presets = mke_project.load_presets()
         self.custom_folders = []
         self.existing_root = None
-        layout = QtWidgets.QVBoxLayout(self)
+        self._type = None
 
-        layout.addWidget(_section("Project name"))
+        # ---- left column: what and where
         self.name_input = QtWidgets.QLineEdit()
         self.name_input.setPlaceholderText("e.g. Ocean_Teaser")
-        self.name_input.setStyleSheet("font-size: 12pt; padding: 4px;")
-        layout.addWidget(self.name_input)
+        self.name_input.setStyleSheet("font-size: 13pt; padding: 6px;")
 
-        layout.addWidget(_section("Type"))
         self.type_group = QtWidgets.QButtonGroup(self)
         type_row = QtWidgets.QHBoxLayout()
+        type_row.setSpacing(4)
         for type_ in list(self.presets["types"]) + [OTHER]:
             label = {"RND": "R&&D"}.get(type_, type_ if len(type_) <= 3 else type_.capitalize())
             button = QtWidgets.QPushButton(label)
@@ -1642,87 +1651,152 @@ class CreateProjectDialog(QtWidgets.QDialog):
             self.type_group.addButton(button)
             button.toggled.connect(lambda checked, b=button: self._on_type_toggled(b, checked))
             type_row.addWidget(button)
-        layout.addLayout(type_row)
         self.other_input = QtWidgets.QLineEdit()
         self.other_input.setPlaceholderText("Type name, e.g. CFX")
         self.other_input.setVisible(False)
-        layout.addWidget(self.other_input)
 
-        layout.addWidget(_section("Location"))
         recent = mke_project.recent_projects()
         default_parent = os.path.dirname(recent[0]) if recent else os.path.expanduser("~")
         self.parent_input = QtWidgets.QLineEdit(default_parent)
-        layout.addLayout(_path_field(self.parent_input, "Folder where the project is created", self))
-        self.preview = _label("", "hint")
-        self.warning = _label("", "warning")
-        layout.addWidget(self.preview)
-        layout.addWidget(self.warning)
+        self.parent_input.setToolTip("Folder where the project folder is created")
 
-        layout.addWidget(_section("Settings"))
-        layout.addWidget(self._settings_panel(), 1)
+        left = QtWidgets.QVBoxLayout()
+        left.setSpacing(6)
+        left.addWidget(_section("Project name"))
+        left.addWidget(self.name_input)
+        left.addWidget(_section("Type"))
+        left.addLayout(type_row)
+        left.addWidget(self.other_input)
+        left.addWidget(_section("Location"))
+        left.addLayout(_path_field(self.parent_input, "Folder where the project is created", self))
+        left.addWidget(_section("Settings"))
+        left.addLayout(self._settings_grid())
+        left.addWidget(_section("Options"))
         self.starter_check = QtWidgets.QCheckBox("Prepare a starter scene with the MKE tools")
         self.starter_check.setChecked(True)
-        layout.addWidget(self.starter_check)
+        self.keep_check = QtWidgets.QCheckBox("Keep the open scene instead of starting an empty one")
+        left.addWidget(self.starter_check)
+        left.addWidget(self.keep_check)
+        left.addStretch()
 
-        buttons = QtWidgets.QHBoxLayout()
-        buttons.addStretch()
+        # ---- right column: folders
+        self.folder_tree = QtWidgets.QTreeWidget()
+        self.folder_tree.setHeaderHidden(True)
+        self.folder_tree.itemPressed.connect(self._remember_check)
+        self.folder_tree.itemClicked.connect(self._toggle_row)
+        self.folder_input = QtWidgets.QLineEdit()
+        self.folder_input.setPlaceholderText("Add a folder, e.g. IN/AUDIO")
+        self.folder_input.returnPressed.connect(self._add_folder)
+        add_button = QtWidgets.QPushButton("Add")
+        add_button.setAutoDefault(False)
+        add_button.clicked.connect(self._add_folder)
+        add_row = QtWidgets.QHBoxLayout()
+        add_row.addWidget(self.folder_input)
+        add_row.addWidget(add_button)
+        right = QtWidgets.QVBoxLayout()
+        right.setSpacing(6)
+        right.addWidget(_section("Folders"))
+        hint = _label("Click a folder to include or exclude it.", "hint")
+        hint.setWordWrap(False)
+        right.addWidget(hint)
+        right.addWidget(self.folder_tree, 1)
+        right.addLayout(add_row)
+
+        body = QtWidgets.QHBoxLayout()
+        body.setSpacing(24)
+        body.addLayout(left, 3)
+        body.addLayout(right, 2)
+
+        # ---- footer: where it goes + actions
+        line = QtWidgets.QFrame()
+        line.setFrameShape(QtWidgets.QFrame.HLine)
+        line.setStyleSheet("color: #444;")
+        self.preview = _label("", "hint")
+        self.preview.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+        self.warning = _label("", "warning")
+        for label in (self.preview, self.warning):
+            label.setWordWrap(False)  # wrapped labels inflate the dialog's minimum height
+        info = QtWidgets.QVBoxLayout()
+        info.setSpacing(2)
+        info.addWidget(self.preview)
+        info.addWidget(self.warning)
         cancel = QtWidgets.QPushButton("Cancel")
+        cancel.setAutoDefault(False)
+        cancel.setStyleSheet("padding: 8px 16px;")
         cancel.clicked.connect(self.reject)
         self.create_button = QtWidgets.QPushButton("Create project")
-        self.create_button.setObjectName("primary")
+        self.create_button.setStyleSheet(PRIMARY_STYLE)
         self.create_button.setDefault(True)
         self.create_button.clicked.connect(self._create)
-        buttons.addWidget(cancel)
-        buttons.addWidget(self.create_button)
-        layout.addLayout(buttons)
+        footer = QtWidgets.QHBoxLayout()
+        footer.addLayout(info, 1)
+        footer.addWidget(cancel, 0, QtCore.Qt.AlignBottom)
+        footer.addWidget(self.create_button, 0, QtCore.Qt.AlignBottom)
+
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 14)
+        layout.addLayout(body, 1)
+        layout.addWidget(line)
+        layout.addLayout(footer)
 
         for widget in (self.name_input, self.parent_input, self.other_input):
             widget.textChanged.connect(self._refresh_preview)
         self.other_input.textChanged.connect(self._refresh_folders)
+        self.cache_input.textChanged.connect(self._refresh_folders)
         self.type_group.buttons()[0].setChecked(True)  # fires _on_type_toggled
+        self.name_input.setFocus()
 
-    def _settings_panel(self):
-        panel = QtWidgets.QWidget()
-        form = QtWidgets.QFormLayout(panel)
-        form.setContentsMargins(0, 0, 0, 0)
+    def _settings_grid(self):
         d = self.presets["defaults"]
-        self.fps = _spin(1, 240, d["fps"], double=True)
+        self.fps = QtWidgets.QComboBox()
+        self.fps.setEditable(True)
+        self.fps.addItems(FPS_CHOICES)
+        self.fps.setValidator(QtGui.QDoubleValidator(1, 240, 3, self.fps))
         self.start = _spin(-100000, 100000, d["frame_start"])
         self.end = _spin(-100000, 100000, d["frame_end"])
         self.res_x = _spin(16, 16384, d["resolution"][0])
         self.res_y = _spin(16, 16384, d["resolution"][1])
-        frames = QtWidgets.QHBoxLayout()
-        frames.addWidget(self.start)
-        frames.addWidget(QtWidgets.QLabel("to"))
-        frames.addWidget(self.end)
-        res = QtWidgets.QHBoxLayout()
-        res.addWidget(self.res_x)
-        res.addWidget(QtWidgets.QLabel("x"))
-        res.addWidget(self.res_y)
+        for spin in (self.start, self.end, self.res_x, self.res_y):
+            spin.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
+        self._set_fps(d["fps"])
         self.cache_input = QtWidgets.QLineEdit(self.presets["cache"])
         self.cache_input.setToolTip("Relative to the project (3D/CACHES) or absolute (e.g. D:/CACHES/project)")
         self.ocio_input = QtWidgets.QLineEdit(d.get("ocio", ""))
-        self.ocio_input.setPlaceholderText("empty = Houdini's config")
-        self.keep_check = QtWidgets.QCheckBox("Keep the open scene instead of an empty one")
-        form.addRow("Frames per second", self.fps)
-        form.addRow("Frames", frames)
-        form.addRow("Resolution", res)
-        form.addRow("Cache", _path_field(self.cache_input, "Cache folder", self))
-        form.addRow("OCIO", self.ocio_input)
-        form.addRow("", self.keep_check)
+        self.ocio_input.setPlaceholderText("Empty = Houdini's config")
 
-        self.folder_tree = QtWidgets.QTreeWidget()
-        self.folder_tree.setHeaderHidden(True)
-        self.folder_tree.setMinimumHeight(160)
-        self.folder_input = QtWidgets.QLineEdit()
-        self.folder_input.setPlaceholderText("Add a folder, e.g. IN/AUDIO")
-        self.folder_input.returnPressed.connect(self._add_folder)
-        folders = QtWidgets.QVBoxLayout()
-        folders.addWidget(self.folder_tree)
-        folders.addWidget(self.folder_input)
-        form.addRow("Folders", folders)
-        self.cache_input.textChanged.connect(self._refresh_folders)
-        return panel
+        def pair(a, sep, b):
+            row = QtWidgets.QHBoxLayout()
+            row.addWidget(a, 1)
+            label = QtWidgets.QLabel(sep)
+            label.setAlignment(QtCore.Qt.AlignCenter)
+            label.setFixedWidth(20)
+            row.addWidget(label)
+            row.addWidget(b, 1)
+            return row
+
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        grid.setColumnStretch(1, 1)
+        rows = (("Frame rate", self.fps), ("Frame range", pair(self.start, "to", self.end)),
+                ("Resolution", pair(self.res_x, "x", self.res_y)),
+                ("Cache", _path_field(self.cache_input, "Cache folder", self)), ("OCIO", self.ocio_input))
+        for row, (text, field) in enumerate(rows):
+            grid.addWidget(QtWidgets.QLabel(text), row, 0)
+            if isinstance(field, QtWidgets.QLayout):
+                grid.addLayout(field, row, 1)
+            else:
+                grid.addWidget(field, row, 1)
+        return grid
+
+    def _set_fps(self, value):
+        self.fps.setEditText(f"{float(value):g}")
+
+    def fps_value(self):
+        try:
+            return float(self.fps.currentText().replace(",", "."))
+        except ValueError:
+            return float(self.presets["defaults"]["fps"])
 
     def _on_type_toggled(self, button, checked):
         # Style set per button (not through a global :checked rule) so Houdini's own stylesheet cannot hide it
@@ -1737,21 +1811,42 @@ class CreateProjectDialog(QtWidgets.QDialog):
     def _on_type_changed(self):
         type_ = self.type_group.checkedButton().property("type_value")
         self.other_input.setVisible(type_ == OTHER)
+        # Only touch the settings a type overrides (old or new), so values typed by hand survive a type change
+        types = self.presets["types"]
+        keys = (set(types.get(type_, {})) | set(types.get(self._type, {}))) - {"folders"}
         settings = mke_project.preset_settings(self.presets, type_)
-        self.fps.setValue(settings["fps"])
-        self.start.setValue(settings["frame_start"])
-        self.end.setValue(settings["frame_end"])
-        self.res_x.setValue(settings["resolution"][0])
-        self.res_y.setValue(settings["resolution"][1])
+        widgets = {"frame_start": self.start, "frame_end": self.end}
+        for key in keys:
+            if key == "fps":
+                self._set_fps(settings["fps"])
+            elif key == "resolution":
+                self.res_x.setValue(settings["resolution"][0])
+                self.res_y.setValue(settings["resolution"][1])
+            elif key == "ocio":
+                self.ocio_input.setText(settings["ocio"])
+            elif key in widgets:
+                widgets[key].setValue(settings[key])
+        self._type = type_
         self._refresh_folders()
         self._refresh_preview()
+
+    def _remember_check(self, item, column):
+        self._pressed_state = item.checkState(0)
+
+    def _toggle_row(self, item, column):
+        """A click on the name toggles too (Qt only reacts on the small box, and emits no itemPressed there)."""
+        pressed, self._pressed_state = getattr(self, "_pressed_state", None), None
+        if item.checkState(0) == pressed:
+            item.setCheckState(0, QtCore.Qt.Unchecked if item.checkState(0) == QtCore.Qt.Checked
+                               else QtCore.Qt.Checked)
 
     def _refresh_folders(self, *_):
         unchecked = set(self._folders(QtCore.Qt.Unchecked))
         self.folder_tree.clear()
-        folders = mke_project.preset_folders(self.presets, self.project_type() or "OTHER", self.cache_input.text().strip())
+        cache = self.cache_input.text().strip().replace("\\", "/").strip("/")
+        folders = mke_project.preset_folders(self.presets, self.project_type() or "OTHER", cache)
         for folder in folders + self.custom_folders:
-            if os.path.isabs(folder):
+            if not folder or os.path.isabs(folder):
                 continue  # an absolute cache is created on its own
             parent = self.folder_tree.invisibleRootItem()
             for part in folder.split("/"):
@@ -1783,31 +1878,42 @@ class CreateProjectDialog(QtWidgets.QDialog):
         return result
 
     def _add_folder(self):
-        folder = self.folder_input.text().strip().replace("\\", "/").strip("/")
+        folder = "/".join(mke_project.sanitize_name(p) for p in self.folder_input.text().replace("\\", "/").split("/"))
+        folder = "/".join(p for p in folder.split("/") if p)
         if folder and folder not in self.custom_folders:
             self.custom_folders.append(folder)
             self._refresh_folders()
         self.folder_input.clear()
 
-    def _refresh_preview(self, *_):
+    def _root(self):
         name = mke_project.sanitize_name(self.name_input.text())
-        root = os.path.join(self.parent_input.text(), name).replace("\\", "/")
-        self.create_button.setEnabled(bool(name and self.project_type()))
-        self.preview.setText(f"Will be created in: .../{'/'.join(root.split('/')[-3:])}" if name else "")
-        self.preview.setToolTip(root)
+        parent = self.parent_input.text().strip()
+        return name, (os.path.normpath(os.path.join(parent, name)).replace("\\", "/") if name and parent else "")
+
+    def _refresh_preview(self, *_):
+        name, root = self._root()
+        self.create_button.setEnabled(bool(root and self.project_type()))
+        if not name:
+            self.preview.setText("Enter a project name.")
+        elif not self.parent_input.text().strip():
+            self.preview.setText("Choose a location.")
+        else:
+            self.preview.setText(f"Creates  <b>{root}</b>")
         warnings = []
-        if name and os.path.isfile(os.path.join(root, mke_project.PROJECT_FILE)):
+        if root and os.path.isfile(os.path.join(root, mke_project.PROJECT_FILE)):
             warnings.append("This project already exists: you will be offered to open it.")
-        server = mke_project.server_warning(root)
+        server = mke_project.server_warning(root) if root else None
         if server:
             warnings.append(server)
         self.warning.setText("\n".join(warnings))
         self.warning.setVisible(bool(warnings))
 
     def _create(self):
+        if not self.create_button.isEnabled():
+            return
         if not self.keep_check.isChecked() and not _confirm_discard():
             return
-        settings = {"fps": self.fps.value(), "frame_start": self.start.value(), "frame_end": self.end.value(),
+        settings = {"fps": self.fps_value(), "frame_start": self.start.value(), "frame_end": self.end.value(),
                     "resolution": [self.res_x.value(), self.res_y.value()], "ocio": self.ocio_input.text().strip()}
         try:
             info, hip = mke_project.create_project(

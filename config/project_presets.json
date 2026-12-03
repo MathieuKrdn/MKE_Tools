@@ -16,9 +16,9 @@
         "OUT/{type}"
     ],
     "defaults": {
-        "fps": 24,
+        "fps": 25,
         "frame_start": 1001,
-        "frame_end": 1100,
+        "frame_end": 1250,
         "resolution": [1920, 1080],
         "ocio": ""
     },
@@ -26,8 +26,8 @@
         "ASSET": {"folders": ["OUT/{type}/TURNTABLE"]},
         "CHARACTER": {"folders": ["OUT/{type}/TURNTABLE"]},
         "ENVIRONMENT": {"folders": []},
-        "FX": {"folders": ["3D/SIM"], "frame_end": 1240},
-        "RND": {"folders": ["3D/TESTS"], "frame_end": 1050}
+        "FX": {"folders": ["3D/SIM"]},
+        "RND": {"folders": ["3D/TESTS"]}
     },
     "shot_folders": [
         "3D/SCENES/{seq}/{shot}",
