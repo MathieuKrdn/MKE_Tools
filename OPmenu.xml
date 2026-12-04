@@ -19,5 +19,30 @@ mke_deadline.submit_tonight(kwargs["node"])]]></scriptCode>
       <scriptCode><![CDATA[import mke_deadline
 mke_deadline.submit_now(kwargs["node"])]]></scriptCode>
     </scriptItem>
+    <!-- Copernicus ROP Image Output -> MP4 + MOV (mke_video) -->
+    <scriptItem id="mke_video_encode">
+      <label>Video: encode MP4 + MOV</label>
+      <context>
+        <expression>__import__("mke_video").is_image_rop(kwargs["node"])</expression>
+      </context>
+      <scriptCode><![CDATA[import mke_video
+mke_video.encode_from_menu(kwargs["node"])]]></scriptCode>
+    </scriptItem>
+    <scriptItem id="mke_video_auto_on">
+      <label>Video: auto-encode after render (off)</label>
+      <context>
+        <expression>__import__("mke_video").is_image_rop(kwargs["node"]) and not __import__("mke_video").is_auto(kwargs["node"])</expression>
+      </context>
+      <scriptCode><![CDATA[import mke_video
+mke_video.set_auto(kwargs["node"], True)]]></scriptCode>
+    </scriptItem>
+    <scriptItem id="mke_video_auto_off">
+      <label>Video: auto-encode after render (on)</label>
+      <context>
+        <expression>__import__("mke_video").is_auto(kwargs["node"])</expression>
+      </context>
+      <scriptCode><![CDATA[import mke_video
+mke_video.set_auto(kwargs["node"], False)]]></scriptCode>
+    </scriptItem>
   </menu>
 </menuDocument>
