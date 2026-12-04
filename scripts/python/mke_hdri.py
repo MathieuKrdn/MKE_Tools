@@ -21,7 +21,7 @@ THUMB_DIRS = ("thumbnails", "thumbnail", "thumbs", "previews", "preview")
 DEFAULT_ROOTS = "S:/HDRI"
 PH_DIR = "PolyHaven"
 PH_API = "https://api.polyhaven.com"
-PH_THUMB = "https://cdn.polyhaven.com/asset_img/thumbs/{}.png?width=256&height=128"
+PH_THUMB = "https://cdn.polyhaven.com/asset_img/thumbs/{}.png?width=256&height=128&format=png"  # without format the CDN may answer WebP
 PH_RES = ("1k", "2k", "4k")  # 4k max on purpose
 USER_AGENT = "MKE_Tools-HDRI-Browser"
 PARM_TEXTURE = "xn__inputstexturefile_r3ah"
@@ -71,29 +71,35 @@ def _get(url):
     return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=60)
 
 
-def polyhaven_sync(ph_dir, progress=None):
-    """Catalog -> <ph_dir>/polyhaven.json, missing thumbnails -> <ph_dir>/Thumbnails. progress(done, total) -> False stops."""
+def fetch_all(jobs, progress=None):
+    """Downloads {local path: url} with 8 threads, skipping files already there. progress(done, total) -> False stops."""
     from concurrent.futures import ThreadPoolExecutor, as_completed
-    with _get(f"{PH_API}/assets?t=hdris") as r:
-        catalog = json.load(r)
-    os.makedirs(f"{ph_dir}/Thumbnails", exist_ok=True)
-    with open(f"{ph_dir}/polyhaven.json", "w", encoding="utf-8") as f:
-        json.dump(catalog, f)
-    missing = [i for i in catalog if not os.path.isfile(f"{ph_dir}/Thumbnails/{i}.png")]
+    missing = {p: u for p, u in jobs.items() if not os.path.isfile(p)}
 
-    def fetch(asset_id):
-        with _get(PH_THUMB.format(asset_id)) as r:
+    def fetch(path, url):
+        with _get(url) as r:
             data = r.read()
-        with open(f"{ph_dir}/Thumbnails/{asset_id}.png", "wb") as f:
+        with open(path, "wb") as f:
             f.write(data)
 
     with ThreadPoolExecutor(8) as pool:
-        futures = [pool.submit(fetch, i) for i in missing]
+        futures = [pool.submit(fetch, p, u) for p, u in missing.items()]
         for done, _ in enumerate(as_completed(futures), 1):
             if progress and progress(done, len(missing)) is False:
                 for fut in futures:
                     fut.cancel()
                 break
+
+
+def polyhaven_sync(ph_dir, progress=None, kind="hdris", thumb=PH_THUMB):
+    """Catalog -> <ph_dir>/polyhaven.json, missing thumbnails -> <ph_dir>/Thumbnails. progress(done, total) -> False stops.
+    kind: Poly Haven asset type (hdris, textures)."""
+    with _get(f"{PH_API}/assets?t={kind}") as r:
+        catalog = json.load(r)
+    os.makedirs(f"{ph_dir}/Thumbnails", exist_ok=True)
+    with open(f"{ph_dir}/polyhaven.json", "w", encoding="utf-8") as f:
+        json.dump(catalog, f)
+    fetch_all({f"{ph_dir}/Thumbnails/{i}.png": thumb.format(i) for i in catalog}, progress)
     return len(catalog)
 
 
@@ -148,20 +154,21 @@ def _safe(name):
     return "_" + name if name[0].isdigit() else name
 
 
-def to_job_in(path):
-    """Copies the HDRI to $JOB/IN (once) and returns '$JOB/IN/<file>'. No $JOB set: the library path, unchanged."""
+def to_job_in(path, sub=""):
+    """Copies the file to $JOB/IN[/sub] (once) and returns '$JOB/IN[/sub]/<file>'. No $JOB set: the library path, unchanged."""
     import shutil
     import hou
     job = hou.getenv("JOB")
     if not job or not os.path.isdir(job):
         return path
-    dest_dir = os.path.join(job, "IN")
+    rel = f"IN/{sub}" if sub else "IN"
+    dest_dir = os.path.join(job, rel)
     dest = os.path.join(dest_dir, os.path.basename(path))
     if not os.path.isfile(dest) or os.path.getsize(dest) != os.path.getsize(path):
         os.makedirs(dest_dir, exist_ok=True)
         shutil.copy2(path, dest + ".part")
         os.replace(dest + ".part", dest)
-    return "$JOB/IN/" + os.path.basename(path)
+    return f"$JOB/{rel}/{os.path.basename(path)}"
 
 
 def dome(path, replace=True):

@@ -53,6 +53,12 @@ mke_megascans.show_browser()]]></scriptCode>
 mke_hdri.show_browser()]]></scriptCode>
             </scriptItem>
 
+            <scriptItem id="mke_matlib_browser">
+                <label>Material Library...</label>
+                <scriptCode><![CDATA[import mke_matlib
+mke_matlib.show_browser()]]></scriptCode>
+            </scriptItem>
+
             <scriptItem id="mke_comp_from_render">
                 <label>Copernicus Comp from Render...</label>
                 <scriptCode><![CDATA[import mke_comp

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pythonPanelDocument>
+  <!-- MKE_Tools: material library as a dockable pane (New Pane Tab Type > Misc > MKE Materials). -->
+  <interface name="mke_matlib" label="MKE Materials" icon="SHOP_principledshader" showNetworkNavigationBar="false" help_url="">
+    <script><![CDATA[
+import mke_matlib
+
+
+def onCreateInterface():
+    return mke_matlib.MaterialBrowser()
+]]></script>
+    <includeInPaneTabMenu menu_position="0" create_separator="false"/>
+    <includeInToolbarMenu menu_position="303" create_separator="false"/>
+  </interface>
+</pythonPanelDocument>

@@ -63,10 +63,10 @@ def material_library(parent=None):
     return stage.node("mke_materials") or stage.createNode("materiallibrary", "mke_materials")
 
 
-def build(folder, name=None, library=None, found=None):
+def build(folder, name=None, library=None, found=None, layout=True):
     """Create the material. Returns (builder node, {channel: path}, [unused files]).
 
-    found: {channel: path} picked by the caller (skips the folder scan)."""
+    found: {channel: path} picked by the caller (skips the folder scan). layout=False leaves the library's nodes in place."""
     found, unused = (found, []) if found else classify(folder)
     if not found:
         raise ValueError("No texture recognized in this folder.")
@@ -104,7 +104,8 @@ def build(folder, name=None, library=None, found=None):
             elif channel == "subsurface_color":
                 surface.parm("subsurface").set(0.5)
                 surface.parm("thin_walled").set(1)
-    library.layoutChildren()
+    if layout:
+        library.layoutChildren()
     return builder, found, unused
 
 

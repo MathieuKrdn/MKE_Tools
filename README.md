@@ -65,6 +65,8 @@ in this package) and optionally your Discord user ID for @mentions. Then:
 
 ### Deadline queue (caches and ROPs)
 Right-click a File Cache or a ROP: **Deadline: cache tonight** or **Deadline: cache now**.
+This includes Copernicus exports: the **ROP Image Output** node inside a COP network (split in 10-frame chunks,
+one task if a block has Simulate on; kept on MK_WORKSTATION if it reads files outside the shared drives).
 - Save the scene first: the job cooks the `.hip` as it is on disk.
 - Jobs run this Houdini's own hython (Deadline CommandLine plugin), whatever Houdini versions Deadline knows.
 - Jobs are chained by node connections: a cache waits for the upstream caches still in the queue.

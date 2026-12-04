@@ -52,7 +52,12 @@ toolbar/                       shelves
   CommandLine plugin, chained by node connections, stored in `PIPELINE/queue.json`. Night start pref `night_start` (20:00).
 - `mke_submitter.py` — UI behind the `mke_submitter` LOP HDA (USD export + husk job). EXR preset: `apply_exr_preset()`.
 - `mke_check.py` — scene checks before farm submission. `mke_cachestate.py` — outdated cache fingerprints.
-- `mke_hdri.py` — HDRI browser → Dome Light. `mke_megascans*.py` — Megascans → Component Builder USD.
+- `mke_hdri.py` — HDRI browser → Dome Light.
+- `mke_matlib.py` — Material Library pane (`S:/MATERIALS`): Poly Haven textures, AMD MaterialX (referenced as-is), Megascans surfaces,
+  own texture folders, Karma Material Builder templates (`MKE/Templates/*.cpio`, nodes filled by name, Karma sphere thumbnail). `mke_megascans*.py` — Megascans → Component Builder USD.
+- `mke_gems.py` — builds SOP + LOP HDA `MKE::gem::1.0` (`otls/sop_MKE.gem.1.0.hdalc`, `lop_MKE.gem.1.0.hdalc`): 18 gem cuts as exact plane
+  intersections, carat from density, OpenPBR material per stone (IOR, Abbe, absorption). Whole file = the HDAs' PythonModule.
+  Rebuild: `mke_gems.build()` (Indie hython); geometry self-check: `python mke_gems.py`.
 - `mke_comp.py` (Copernicus comp from AOVs), `mke_postfx.py` (builds `cop_MKE.postfx`), `mke_material.py`,
   `mke_tracking.py` (time/notes), `mke_archive.py` (end-of-job zip).
 

@@ -26,7 +26,8 @@ CHUNK_SIZE = 10  # frames per task when a cache is split across workers (each ta
 WORKSTATION = "MK_WORKSTATION"
 SHARED_DRIVES = ("D:", "W:", "S:", "M:")  # drives the second worker can read
 NODE_HOUDINI = "22.0.429"
-NODE_HDA_LIBRARIES = ("houdini22.0/otls", "Houdini 22.0.429", "SideFXLabs22.0")
+import mke_farmsync  # the node loads what mke_farmsync mirrors to S:/_FARM before each submission
+NODE_HDA_LIBRARIES = ("Houdini 22.0.429", "SideFXLabs22.0") + tuple(src for src, _ in mke_farmsync.MIRRORS.values())
 
 
 # ---------------------------------------------------------------- deadlinecommand
@@ -78,7 +79,9 @@ def is_top(node):
 
 
 def can_submit(node):
-    return node is not None and (is_filecache(node) or is_top(node) or node.type().category() == hou.ropNodeTypeCategory())
+    # RopNode also covers output nodes living inside other networks, e.g. Copernicus "ROP Image Output" in a copnet
+    return node is not None and (is_filecache(node) or is_top(node) or isinstance(node, hou.RopNode)
+                                 or node.type().category() == hou.ropNodeTypeCategory())
 
 
 def frame_range(node):
@@ -96,7 +99,7 @@ def output_dir(node):
     """Folder the job writes to (used to measure progress by counting written frames)."""
     if node.parm("filemethod") is not None and node.evalParm("filemethod") == 1:  # File Cache in explicit file mode
         return os.path.dirname(node.parm("file").evalAsString()).replace("\\", "/")
-    for name in ("cachedir", "sopoutput", "lopoutput", "vm_picture", "picture"):
+    for name in ("cachedir", "sopoutput", "lopoutput", "copoutput", "vm_picture", "picture"):
         parm = node.parm(name)
         if parm is not None:
             value = parm.evalAsString()
@@ -119,24 +122,30 @@ def _upstream(node):
 
 
 def is_simulation(node):
-    """True if cooking `node` runs a solver: its frames depend on each other, so they cannot be split."""
+    """True if cooking `node` runs a solver (DOPs, or a Copernicus block with Simulate on): its frames depend on
+    each other, so they cannot be split."""
     dop = hou.dopNodeTypeCategory()
+
+    def solves(n):
+        return n.type().category() == dop or (n.parm("simulate") is not None and n.evalParm("simulate") == 1)
+
     for current in _upstream(node):
-        if current.type().category() == dop or current.childTypeCategory() == dop:
+        if solves(current) or current.childTypeCategory() == dop:
             return True
-        if current.isNetwork() and any(c.type().category() == dop for c in current.allSubChildren()):
+        if current.isNetwork() and any(solves(c) for c in current.allSubChildren()):
             return True
     return False
 
 
 def runs_on_node(node, hip):
-    """The second worker only has this Houdini build, the shared drives, and no MKE_Tools HDAs."""
-    paths = [hip, output_dir(node)]
+    """The second worker only has this Houdini build, the shared drives, and the HDAs mirrored by mke_farmsync."""
+    upstream = _upstream(node)
+    paths = [hip, output_dir(node)] + _files_read(upstream)
     if any(p[:2].upper() not in SHARED_DRIVES for p in paths):
         return False
     if hou.applicationVersionString() != NODE_HOUDINI:
         return False
-    for current in _upstream(node):
+    for current in upstream:
         definition = current.type().definition()
         library = definition.libraryFilePath().replace("\\", "/") if definition else ""
         if library and library != "Embedded" and not library.startswith(hou.getenv("HFS")) \
@@ -145,8 +154,24 @@ def runs_on_node(node, hip):
     return True
 
 
+def _files_read(nodes):
+    """Absolute paths on a drive letter that `nodes` read (e.g. the EXRs of a Copernicus comp), Houdini's own files excluded."""
+    scope = {n.path() for n in nodes}
+    hfs = _long_path(hou.getenv("HFS") or "").replace("\\", "/").lower()
+    found = []
+    for parm, _ in hou.fileReferences():
+        if parm is None or parm.node().path() not in scope or parm.node().isBypassed():
+            continue
+        path = parm.evalAsString().replace("\\", "/")
+        if len(path) > 2 and path[1] == ":" and not path.lower().startswith(hfs):
+            found.append(path)
+    return found
+
+
 def display_name(node):
-    name = node.evalParm("basename") if is_filecache(node) and node.parm("basename") else node.name()
+    if node.parent() is not None and node.parent().type().name() == "MKE::rop_video::1.0":
+        node = node.parent()  # the ROP inside MKE ROP Video Output is always called 'render'
+    name =node.evalParm("basename") if is_filecache(node) and node.parm("basename") else node.name()
     if node.parm("enableversion") is not None and node.evalParm("enableversion"):
         name += f"  v{node.evalParm('version')}"
     return name
@@ -217,6 +242,7 @@ def ocio_env():
 def submit(node, tonight=False, priority=100, pool=None, dependencies=None, info=None):
     """Send `node` to Deadline. The scene must be saved: the job renders the .hip as it is on disk."""
     hip = hou.hipFile.path()
+    mke_farmsync.sync_for_submit()
     info = info or project_for_scene()
     start, end = frame_range(node)
     when = night_start() if tonight else None
@@ -278,6 +304,12 @@ def submit(node, tonight=False, priority=100, pool=None, dependencies=None, info
              "scheduled": when.isoformat(timespec="minutes") if when else None, "deps": deps}
     if info:
         write_queue(info, read_queue(info) + [entry])
+    import mke_video
+    if mke_video.is_auto(node):  # ROP Image Output with auto-encode: MP4 + MOV once every chunk is done
+        try:
+            mke_video.submit_after(node, entry, info)
+        except Exception as error:
+            print(f"video job not sent: {error}")
     if split:  # no single task sees the whole cache: fingerprint it now, from the saved scene the job will cook
         try:
             import mke_cachestate

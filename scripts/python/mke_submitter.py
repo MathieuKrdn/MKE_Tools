@@ -57,6 +57,7 @@ def submitPythonJob(self, hda, jobName, jobOutput="", jobPool="", jobSndPool="",
         writer.write("Group={}\n".format(group.strip('"')))
         writer.write("TaskTimeoutMinutes={}\n".format(jobTimeOut))
         import mke_deadline
+        mke_deadline.mke_farmsync.sync_for_submit()  # workers load the tools mirrored on S:/_FARM
         if mke_deadline.ocio_env():  # same colour config (ACEScg) on every worker
             writer.write("EnvironmentKeyValue0={}\n".format(mke_deadline.ocio_env()))
         # picked frames: one per task, a chunk would render everything between its first and last frame
