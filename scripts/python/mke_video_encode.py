@@ -1,6 +1,6 @@
-"""Encode an image sequence to <name>.mp4 (H.264) + <name>.mov (ProRes 422 HQ). No hou: runs in Houdini's python or on Deadline.
+"""Encode an image sequence to <name>.mp4 (H.264) and/or <name>.mov (ProRes 422 HQ). No hou: runs in Houdini's python or on Deadline.
 
-    python mke_video_encode.py PATTERN START END FPS FFMPEG HOIIOTOOL OCIO DISPLAY VIEW [LOG]
+    python mke_video_encode.py PATTERN START END FPS FFMPEG HOIIOTOOL OCIO DISPLAY VIEW FORMATS [LOG]      (FORMATS: mp4,mov)
 
 PATTERN uses printf numbering (beauty.%04d.exr). Scene-linear frames (EXR/HDR) first go through the OCIO display/view
 (what the viewer shows, e.g. ACES 2.0 - SDR 100 nits (Rec.709)) into 16-bit PNGs; other formats are encoded as they are.
@@ -18,9 +18,9 @@ LINEAR = (".exr", ".hdr")
 VF = ("scale=trunc(iw/2)*2:trunc(ih/2)*2:out_color_matrix=bt709:out_range=tv,"
       "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv")
 TAGS = ["-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
-CODECS = {
-    ".mp4": ["-c:v", "libx264", "-crf", "16", "-preset", "slow", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
-    ".mov": ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-vendor", "apl0"],  # 3 = 422 HQ
+CODECS = {  # extension -> ffmpeg codec options
+    "mp4": ["-c:v", "libx264", "-crf", "16", "-preset", "slow", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
+    "mov": ["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le", "-vendor", "apl0"],  # 3 = 422 HQ
 }
 
 
@@ -40,7 +40,7 @@ def run(cmd, log):
         raise RuntimeError(f"{os.path.basename(cmd[0])} failed (exit {result.returncode})")
 
 
-def encode(pattern, start, end, fps, ffmpeg, hoiiotool, ocio, display, view, log=sys.stdout):
+def encode(pattern, start, end, fps, ffmpeg, hoiiotool, ocio, display, view, formats=("mp4", "mov"), log=sys.stdout):
     temp = None
     source = pattern
     try:
@@ -50,8 +50,9 @@ def encode(pattern, start, end, fps, ffmpeg, hoiiotool, ocio, display, view, log
             run([hoiiotool, "--colorconfig", ocio, "--frames", f"{start}-{end}", pattern, "--ch", "R,G,B",
                  "--ociodisplay", display, view, "-d", "uint16", "-o", source], log)
         outputs = []
-        for ext, codec in CODECS.items():
-            out = video_base(pattern) + ext
+        for ext in formats:
+            codec = CODECS[ext]
+            out = f"{video_base(pattern)}.{ext}"
             run([ffmpeg, "-y", "-hide_banner", "-loglevel", "error", "-framerate", fps, "-start_number", str(start),
                  "-i", source, "-frames:v", str(end - start + 1), "-vf", VF, *codec, *TAGS, "-r", fps, out], log)
             outputs.append(out)
@@ -62,10 +63,10 @@ def encode(pattern, start, end, fps, ffmpeg, hoiiotool, ocio, display, view, log
 
 
 if __name__ == "__main__":
-    pattern, start, end, fps, ffmpeg, hoiiotool, ocio, display, view = sys.argv[1:10]
-    log = open(sys.argv[10], "a", encoding="utf-8") if len(sys.argv) > 10 else sys.stdout
+    pattern, start, end, fps, ffmpeg, hoiiotool, ocio, display, view, formats = sys.argv[1:11]
+    log = open(sys.argv[11], "a", encoding="utf-8") if len(sys.argv) > 11 else sys.stdout
     try:
-        for out in encode(pattern, int(start), int(end), fps, ffmpeg, hoiiotool, ocio, display, view, log):
+        for out in encode(pattern, int(start), int(end), fps, ffmpeg, hoiiotool, ocio, display, view, formats.split(","), log):
             log.write(f"written {out}\n")
     except Exception as error:
         log.write(f"ERROR: {error}\n")
