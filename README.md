@@ -54,6 +54,13 @@ Toggle: *Autosave every 15 min* checkbox in the dashboard.
 *MK Utils > Daily Flipbook*. Viewport flipbook encoded to mp4 in the project's `_DAILIES` folder, named
 `YYMMDD_PROJECT_CONTEXT_description_v012_MK.mp4`. Posted to Discord when notifications are on.
 
+### Playblast and Screenshot
+*MK Utils > MKE Playblast / MKE Screenshot*. Small dialogs prefilled from the scene (camera, resolution, range, fps).
+Playblast renders the viewport flipbook supersampled (2x by default), burns in scene, camera and focal, frame, date,
+artist and custom text, and encodes an H.264 mp4 to `<dailies>/playblast/<hip>_v###.mp4`. Screenshot grabs the
+current frame at a chosen width and aspect ratio to `<dailies>/screenshots/<hip>_f####_v###.png` and copies it to
+the clipboard. Both show up in the dashboard Media tab; settings are remembered between sessions.
+
 ### Discord notifications
 *MK Utils > Discord Notifications...*: paste your webhook URL (stored in your Houdini prefs, never in a scene or
 in this package) and optionally your Discord user ID for @mentions. Then:

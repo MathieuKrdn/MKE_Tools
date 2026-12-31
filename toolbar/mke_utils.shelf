@@ -11,6 +11,8 @@
     <memberTool name="mke_projectsetup"/>
     <memberTool name="mke_saveup"/>
     <memberTool name="mke_daily_flipbook"/>
+    <memberTool name="mke_playblast"/>
+    <memberTool name="mke_screenshot"/>
     <memberTool name="usd_dependency_checker"/>
     <memberTool name="usd_dependency_config"/>
     <memberTool name="lineup"/>
@@ -31,6 +33,16 @@ ui.show()]]></script>
     <tool name="mke_daily_flipbook" label="Daily Flipbook" icon="MISC_flipbook">
       <script scriptType="python"><![CDATA[import mke_daily
 mke_daily.dailyFlipbook()]]></script>
+    </tool>
+
+    <tool name="mke_playblast" label="MKE Playblast" icon="MISC_flipbook">
+      <script scriptType="python"><![CDATA[import mke_playblast
+mke_playblast.show()]]></script>
+    </tool>
+
+    <tool name="mke_screenshot" label="MKE Screenshot" icon="SHELF_camera">
+      <script scriptType="python"><![CDATA[import mke_screenshot
+mke_screenshot.show()]]></script>
     </tool>
 
     <tool name="mke_projectsetup" label="Projects" icon="projectSetup_logo.svg">

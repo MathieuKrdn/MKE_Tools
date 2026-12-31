@@ -17,6 +17,18 @@ projectSetup.projects()]]></scriptCode>
 mke_daily.dailyFlipbook()]]></scriptCode>
             </scriptItem>
 
+            <scriptItem id="mke_playblast">
+                <label>MKE Playblast...</label>
+                <scriptCode><![CDATA[import mke_playblast
+mke_playblast.show()]]></scriptCode>
+            </scriptItem>
+
+            <scriptItem id="mke_screenshot">
+                <label>MKE Screenshot...</label>
+                <scriptCode><![CDATA[import mke_screenshot
+mke_screenshot.show()]]></scriptCode>
+            </scriptItem>
+
             <scriptItem id="mke_discord_setup">
                 <label>Discord Notifications...</label>
                 <scriptCode><![CDATA[import mke_notify
